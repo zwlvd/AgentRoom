@@ -6,7 +6,7 @@ import sqlite3
 import sys
 
 from . import __version__
-from .store import RoomError, require
+from .store import RoomError, one, require
 
 TOOLS = (
     "list_agents",
@@ -29,8 +29,39 @@ NUMBERS = {"wait", "deadline"}
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
 
-def schema(agent, name):
-    func = getattr(agent, name)
+def methods(agent, sidecar=None):
+    tools = {name: getattr(agent, name) for name in TOOLS}
+    if sidecar is not None:
+        require(
+            sidecar.binding["client"] == "antigravity"
+            and agent.name != sidecar.name
+            and agent.store.path == sidecar.store.path,
+            "Invalid Sidecar target",
+        )
+
+        def wake_antigravity(delivery):
+            """Submit your own discussion via a temporary Antigravity App Sidecar. Then call receive to verify the reply."""
+            from .background import wake
+
+            with agent.tx(False) as db:
+                one(
+                    db,
+                    """SELECT d.id FROM deliveries d JOIN messages m ON d.seq=m.seq
+                        WHERE d.id=? AND d.target=? AND d.generation=? AND m.kind='request'
+                        AND m.sender=? AND m.generation=?""",
+                    delivery,
+                    sidecar.name,
+                    sidecar.version,
+                    agent.name,
+                    agent.version,
+                )
+            return wake(sidecar, delivery, wait=0, temporary_sidecar=True)
+
+        tools["wake_antigravity"] = wake_antigravity
+    return tools
+
+
+def schema(name, func):
     params, required = {}, []
     for key, param in inspect.signature(func).parameters.items():
         if param.default is inspect.Parameter.empty:
@@ -57,9 +88,10 @@ def schema(agent, name):
     }
 
 
-def call(agent, name, args):
-    require(name in TOOLS and isinstance(args, dict), "Invalid tool or arguments")
-    spec = schema(agent, name)["inputSchema"]
+def call(agent, name, args, sidecar=None):
+    tools = methods(agent, sidecar)
+    require(isinstance(name, str) and name in tools and isinstance(args, dict), "Invalid tool or arguments")
+    spec = schema(name, tools[name])["inputSchema"]
     require(set(spec["required"]) <= set(args) <= set(spec["properties"]), "Missing or unknown argument")
     types = {
         "string": (str,),
@@ -72,10 +104,10 @@ def call(agent, name, args):
         require(type(v) in types[spec["properties"][k]["type"]], f"Invalid type for {k}")
         if isinstance(v, list):
             require(all(isinstance(s, str) for s in v), "Expected string array")
-    return getattr(agent, name)(**args)
+    return tools[name](**args)
 
 
-def rpc(agent, request):
+def rpc(agent, request, sidecar=None):
     if (
         not isinstance(request, dict)
         or request.get("jsonrpc") != "2.0"
@@ -100,10 +132,10 @@ def rpc(agent, request):
     elif method == "ping":
         response["result"] = {}
     elif method == "tools/list":
-        response["result"] = {"tools": [schema(agent, n) for n in TOOLS]}
+        response["result"] = {"tools": [schema(n, fn) for n, fn in methods(agent, sidecar).items()]}
     elif method == "tools/call":
         try:
-            value = call(agent, params.get("name"), params.get("arguments", {}))
+            value = call(agent, params.get("name"), params.get("arguments", {}), sidecar)
             text, error = json.dumps(value, ensure_ascii=False), False
         except (RoomError, ValueError, OSError, sqlite3.Error, OverflowError) as exc:
             text, error = str(exc), True
@@ -113,11 +145,12 @@ def rpc(agent, request):
     return response
 
 
-def serve(agent):
+def serve(agent, sidecar=None):
+    names = tuple(methods(agent, sidecar))
     for raw in sys.stdin.buffer:
         try:
             request = json.loads(raw)
-            answer = rpc(agent, request)
+            answer = rpc(agent, request, sidecar)
             if (
                 isinstance(request, dict)
                 and answer
@@ -125,7 +158,7 @@ def serve(agent):
             ):
                 method = request["method"]
                 fields = request.get("params")
-                if method == "tools/call" and isinstance(fields, dict) and fields.get("name") in TOOLS:
+                if method == "tools/call" and isinstance(fields, dict) and fields.get("name") in names:
                     method = fields["name"]
                 outcome = "error" if "error" in answer or answer["result"].get("isError") else "ok"
                 agent.store.record(agent.binding, "mcp-stdio", method, outcome)

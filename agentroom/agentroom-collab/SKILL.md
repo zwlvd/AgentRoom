@@ -10,7 +10,8 @@ description: Coordinate pre-paired local AgentRoom participants from Codex, incl
 ## 路由
 
 1. 用 `send <me> <topic> <peer1,peer2> "<text>" --key <request-id>` 发起。话题名用短英文或数字。重试沿用同一个 key。保存每端的 delivery。讨论阶段只发送讨论请求。
-2. 优先让活跃接收方用 MCP 的 receive 和 reply。已选择 --follow 的 Cursor 会在正常结束时自动取下一条讨论请求。可用的 Antigravity Sidecar 内可以显式调用 `dispatch <target> --via native --delivery <id>`。Codex 原生队列也使用此命令。发送前核对绑定和范围，命令成功只代表尝试。
+2. 优先让活跃接收方用 MCP 的 receive 和 reply。Cursor 的 --follow 可以在正常结束时领取讨论，`arm <target>` 可让下一次结束钩子短暂等待。完全空闲且没有监听时，`wake <target> --delivery <id>` 仅观察队列状态。不要自动切到桌面。
+   对已配对的 Antigravity 原聊天，获准使用临时 Sidecar 时，调用发送端配置的 MCP 工具 `wake_antigravity` 或 CLI `wake <target> --delivery <id> --temporary-sidecar --wait 30`。这会短暂写入用户级 App 配置，应用可能保留日志。已有官方 Sidecar 环境时可以执行 `dispatch <target> --via native --delivery <id>`。Codex 原生队列也可用 dispatch。核对绑定和范围，以关联回答判断成功。
 3. 当前回合用 `receive <me> --topic <topic> --wait 15`。一条回复就可能提前返回，查看 pending，按总期限继续收取。对已展示的结果用 acknowledge 确认。主动接收和延迟通知选一条路径。若需结束当前回合后收取，使用有期限的 `watch <me> <topic> --wait-all --timeout 180` 并确保进程在宿主中能存活。只有获准将原文写回该 Codex 线程才加 --digest。
 4. 用 `history <me> <topic>` 复核各方原文、轮次和任务。点对点追问由实际发送方发起。需要协作改代码时，用 assign_task 指定文件，在 update_task 开始后用 claim_file 比对基线。遇到冲突或内容已变时重读并协商。完成后回传测试证据，由话题拥有者核验后标记 done。停止时调用 close_discussion，并如实报告在途任务。
 

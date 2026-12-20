@@ -27,6 +27,8 @@ class Agent:
 
     def list_agents(self):
         """List participants with last observation, reported model and outstanding requests."""
+        from .listener import active
+
         with self.tx(False) as db:
             agents = many(
                 db,
@@ -35,6 +37,16 @@ class Agent:
                           d.generation=a.generation AND needs_reply=1 AND state IN ('reserved','received'))
                           AS outstanding FROM agents a ORDER BY name""",
             )
+            for peer in agents:
+                if peer["client"] == "cursor":
+                    peer["listener_active"] = active(db, peer["name"], peer["generation"])
+                    peer["stop_armed"] = (
+                        db.execute(
+                            "SELECT 1 FROM stop_windows WHERE agent=? AND generation=? AND expires>?",
+                            (peer["name"], peer["generation"], time.time()),
+                        ).fetchone()
+                        is not None
+                    )
             return {"workspace": self.store.workspace, "self": self.name, "agents": agents}
 
     def _open(self, db, topic):

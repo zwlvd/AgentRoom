@@ -11,7 +11,9 @@ flowchart LR
     C[Codex 原线程] <-->|MCP / CLI| R[AgentRoom 协作操作]
     R <--> DB[(按工作区隔离的 SQLite)]
     X[Cursor Agents Window] <-->|MCP 或项目钩子| R
-    A[Antigravity App] <-->|MCP 或项目钩子| R
+    R -->|CLI 或获授权的 MCP 工具| S[一次性 Sidecar]
+    S -->|agentapi| A[Antigravity App]
+    A -->|项目钩子与原聊天回执| R
     W[本地 worker] <--> R
     R --> N[有时限的 watch]
     N -->|codex queue| C
@@ -29,6 +31,8 @@ flowchart LR
 | `room.py` | 议题、独立投递、回执、历史、任务和文件登记 |
 | `mcp.py`、`launch.py` | 固定身份的换行 JSON-RPC 服务、工具白名单和参数检查 |
 | `native.py`、`pairing.py` | 项目钩子、短语配对、投递预留、原生命令和回调 |
+| `background.py`、`listener.py` | 无界面投递状态查询、限时等待与 Cursor 结束钩子 |
+| `antigravity.py`、`sidecar.py` | App 项目与会话核对、官方 agentapi、临时注册及清理 |
 | `workers.py` | 有期限的本地模型参与者和隔离演示 |
 | `agentroom-collab/` | 可选 Codex 技能和纯 JavaScript 窗口校验函数 |
 | `cli.py` | 本机操作者命令、配置生成和等待策略 |
@@ -40,6 +44,13 @@ flowchart LR
 3. 回复是一条新消息，指向原消息序号。它本身无需回复。receive 占用收件状态，history 不会改变已读位置。只有明确调用 acknowledge 才记录展示时间。崩溃后用 history 核对，未完成的请求可通过 receive --replay 检查。
 4. 关闭议题会取消排队工作，将尝试过投递的请求标记为 stopping。执行者在安全点用 confirm_stopped 确认。迟到答案只在历史中显示，不触发新一轮。协调库不能终止其他客户端已开始的工具操作。
 5. watch 对每个回复序号预留一次回调。调用失败或超时的实际投递结果可能未知，程序不盲目重发。需要比对原生历史与 events。选择摘要回调时，原始结果在 receive 中仍可核对，应在确认已展示后按编号登记，避免二次展示。应用推送和本地读取消费不能跨客户端形成原子事务。
+
+## 原生后台路径
+
+- Antigravity 启用一次性 Sidecar 后由 App 提供 agentapi 运行环境。先按会话 UUID 查询元数据，匹配项目 UUID、唯一的工作区和顶层会话，再预留编号并用 `send-message --as-user` 发送讨论。Windows 使用默认安装目录的原生程序和 pythonw，避免经命令解释器拼接正文。空闲测试中，App 将请求记录为普通聊天输入。返回 recipientId 只能证明接口接受了调用。收到对应的原会话回答后才标为 replied。
+- 各工作区共用同一状态目录时，文件锁串行保护注册阶段。更新前比对原配置字节，用同目录临时文件替换。清理时只移除本次注册，尽量保留其他改动。应用不持有 AgentRoom 文件锁，仍应避免并行手动写入。临时清单带到期时间，启动过期的清单不会投递。
+- Cursor 依赖原会话主动调用 MCP 或触发钩子。已配置 `--follow` 的正常 stop 可以消费一次性 arm 预约，短暂等待消息。监听不占用写事务，开始和结束均写入事件。只有匹配工作区、会话和版本的钩子才可返回 followup_message。监听进程存在、会话启动、收到回答分别核验。
+- MCP 的 `wake_antigravity` 默认不提供。显式授权固定一个收件方，工具输入只有 delivery。它验证消息归属、双方版本和讨论类型。任务、其他目标和代发请求会被拒绝。客户端要用 receive 等待实际回答。
 
 ## 任务与编辑
 

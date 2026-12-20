@@ -129,19 +129,14 @@ def dispatch(agent, delivery=None, via="desktop", resume=False):
         if resume:
             argv.append("--resume")
         argv.append("--message")
+    elif client == "antigravity":
+        from .antigravity import send
+
+        return send(agent, delivery)
     else:
-        require(
-            client == "antigravity" and os.getenv("ANTIGRAVITY_LS_ADDRESS"),
-            "Requires the Antigravity Sidecar runtime. Use desktop for a visible conversation",
+        raise RoomError(
+            "No verified local Cursor Agents Window idle API. Keep the request queued for the paired hook."
         )
-        # Windows supplies a batch shim. Do not send untrusted message text through cmd.exe.
-        if os.name == "nt":
-            server = Path.home() / "AppData/Local/Programs/antigravity/resources/bin/language_server.exe"
-            require(server.is_file(), "Antigravity App executable unavailable")
-            argv = [str(server), "agentapi"]
-        else:
-            argv = [executable("agentapi")]
-        argv.extend(["send-message", b["session"]])
     job = reserve(agent, delivery)
     if not job:
         return None
@@ -206,7 +201,7 @@ def hook_path(s):
     return canonical(s)
 
 
-def _last_answer(data, session):
+def _last_answer(data, session, delivery=None):
     """Read only the last public model response of this exact paired Antigravity chat."""
     path = Path(data.get("transcriptPath") or "").expanduser().resolve()
     base = (Path.home() / ".gemini/antigravity/brain" / session / ".system_generated/logs").resolve()
@@ -218,8 +213,25 @@ def _last_answer(data, session):
     if not lines:
         return ""
     last = json.loads(lines[-1])
-    if last.get("source") == "MODEL" and last.get("type") == "PLANNER_RESPONSE":
-        return last.get("content", "")
+    if (
+        last.get("source") != "MODEL"
+        or last.get("type") != "PLANNER_RESPONSE"
+        or last.get("status") not in (None, "DONE")
+    ):
+        return ""
+    if delivery:
+        # A plain send-message is recorded as SYSTEM_MESSAGE, not lastUserInput.
+        # Only accept it when this exact envelope occurs in the same native turn.
+        if len(lines) < 2:
+            return ""
+        prev = json.loads(lines[-2])
+        if (prev.get("type"), prev.get("source")) not in (
+            ("USER_INPUT", "USER_EXPLICIT"),
+            ("SYSTEM_MESSAGE", "SYSTEM"),
+        ) or f"[AgentRoom AR-{delivery}]" not in (prev.get("content") or ""):
+            return ""
+    if isinstance(last.get("content"), str):
+        return last["content"]
     return ""
 
 
@@ -228,11 +240,11 @@ def reconcile(agent, topic=None):
     with agent.tx(False) as db:
         rows = many(
             db,
-            """SELECT a.name,a.session,a.generation,d.id FROM deliveries d
+            """SELECT a.name,a.session,a.generation,d.id,d.accepted FROM deliveries d
                     JOIN agents a ON a.name=d.target AND a.generation=d.generation
                     JOIN messages m ON d.seq=m.seq WHERE a.client='antigravity' AND d.needs_reply=1
-                    AND m.sender=? AND m.generation=? AND d.state IN ('received','stopping')
-                    AND d.accepted IS NOT NULL AND (? IS NULL OR m.topic=?)""",
+                    AND m.sender=? AND m.generation=? AND d.state IN ('reserved','received','stopping')
+                    AND (? IS NULL OR m.topic=?)""",
             agent.name,
             agent.version,
             topic,
@@ -242,9 +254,12 @@ def reconcile(agent, topic=None):
         sid = row["session"]
         path = Path.home() / ".gemini/antigravity/brain" / sid / ".system_generated/logs/transcript.jsonl"
         try:
-            match = MARKER.fullmatch(_last_answer({"transcriptPath": path}, sid).strip())
+            match = MARKER.fullmatch(
+                _last_answer({"transcriptPath": path}, sid, None if row["accepted"] else row["id"]).strip()
+            )
             if match and match[1] == row["id"]:
                 target = agent.store.agent(row["name"], row["generation"])
+                _accept(target, row["id"])
                 target.reply(match[1], match[2].strip())
                 agent.store.record(target.binding, "transcript", "reply", "matched")
         except (RoomError, OSError, json.JSONDecodeError):
@@ -305,6 +320,10 @@ def hook(agent, data, follow=False):
         and data.get("status") == "completed"
         and data.get("loop_count", 0) < 2
     ):
+        if data.get("loop_count", 0) == 0:
+            from .listener import on_stop
+
+            on_stop(agent)
         job = reserve(agent, discussion_only=True)
         if job:
             agent.store.record(b, "hook", "followup_message", "reserved")
@@ -340,27 +359,44 @@ def command(store):
     ]
 
 
-def config(agent, kind, follow=False):
+def config(agent, kind, follow=False, allow_sidecar=None):
     args = [*command(agent.store), kind, agent.name, "--generation", str(agent.version)]
     if kind == "mcp":
+        if allow_sidecar:
+            target = agent.store.agent(allow_sidecar)
+            require(
+                target.name != agent.name and target.binding["client"] == "antigravity",
+                "A separate Antigravity target is required",
+            )
+            require(
+                target.binding["instance"] != "local",
+                "Set the Antigravity project UUID before granting wake access",
+            )
+            args.extend(["--sidecar", target.name, str(target.version)])
         return {"mcpServers": {"agentroom": {"command": args[0], "args": args[1:]}}}
     if follow:
         args.append("--follow")
     return hook_config(agent.binding["client"], args, follow)
 
 
-def hook_config(client, args, follow):
-    require(client in ("cursor", "antigravity"), "No hooks for this client")
+def shell_command(args):
     import shlex
 
     if os.name == "nt":
         require(not any(re.search(r'[&|<>^%!\r\n"]', v) for v in args), "Unsupported character in hook path")
-        cmd = subprocess.list2cmdline(args)
-    else:
-        cmd = shlex.join(args)
+        return subprocess.list2cmdline(args)
+    return shlex.join(args)
+
+
+def hook_config(client, args, follow):
+    require(client in ("cursor", "antigravity"), "No hooks for this client")
+    cmd = shell_command(args)
     if client == "cursor":
         events = ["beforeSubmitPrompt", "afterAgentResponse"] + (["stop"] if follow else [])
-        return {"version": 1, "hooks": {e: [{"command": cmd}] for e in events}}
+        hooks = {e: [{"command": cmd}] for e in events}
+        if follow:
+            hooks["stop"][0]["timeout"] = 40
+        return {"version": 1, "hooks": hooks}
     return {
         "agentroom": {
             e: [{"type": "command", "command": cmd, "timeout": 10}] for e in ("PreInvocation", "Stop")

@@ -14,7 +14,7 @@ agentroom config codex toml
 
 ## 2. 配对 Cursor 和 Antigravity
 
-常用方式是生成临时配对短语和项目钩子。每端执行一次。桌面辅助模式的 Cursor 实例为实际运行的 Cursor.exe 完整路径，Antigravity 实例为目标项目 UUID。如不使用桌面辅助，省略 --instance 即可。
+常用方式是生成临时配对短语和项目钩子。每端执行一次。Cursor 仅用钩子时可省略 --instance，桌面辅助模式使用实际运行的 Cursor.exe 完整路径。Antigravity 的原生唤醒需要目标项目 UUID，填入 --instance。项目 UUID 与会话 UUID 是两个不同的值，应在目标应用中核对。
 
 ```sh
 agentroom pair cursor --client cursor --instance "C:/Apps/Cursor/Cursor.exe" --follow
@@ -60,9 +60,49 @@ watch 在首次通知、超时或关闭时退出。--wait-all 会合并当前未
 
 ## 4. 空闲后的原生投递
 
-- Cursor Agents Window 的结束钩子最多连续跟进两条讨论。没有活跃回合时不会触发。已配对的另一条同名聊天不能替代目标 UUID。
-- Antigravity 的 --follow 仅在完全空闲的正常结束事件中继续一次。原生 Sidecar 可在其运行环境执行 `agentroom dispatch antigravity --via native --delivery DELIVERY_ID`。普通命令行缺少宿主环境时会拒绝。未验证 Sidecar 能访问所有普通项目会话。
-- 需要使用前台的场景，可以从 `agentroom skill-path` 返回的目录加载 Codex 技能。也可以把整个 agentroom-collab 目录复制到自己的 Codex skills 目录后重新加载。在有 Computer Use 能力的宿主明确说明是否允许切换窗口。原生路径优先，未授权不动桌面。技能代码采用 Windows 中文系统及英文客户端界面的可访问性字段。字段发生变化时应暂停并重新核对。
+### Antigravity App
+
+已在 Windows 默认安装位置、App 已运行、单一工作区、顶层普通项目聊天上验证。需要已初始化的用户配置目录和支持 `agentapi send-message --as-user` 的版本。不要将正式聊天用于连通性测试。
+
+```sh
+agentroom send codex review-ag antigravity "只讨论，给出一个空输入边界条件" --key review-ag-1
+agentroom wake antigravity --delivery DELIVERY_ID --temporary-sidecar --wait 45
+agentroom receive codex --topic review-ag
+```
+
+将第二行的 DELIVERY_ID 换成第一行返回的 `deliveries[0].id`。命令会在 `~/.gemini/config/sidecars/` 下创建一次性清单，在 `~/.gemini/config/config.json` 临时启用该条目。按[官方 Sidecars 说明](https://antigravity.google/docs/sidecars/)，直接编辑配置不弹出启用对话框。仅对可信安装显式启用。清单没有自动审批权限或额外工具授权。请求按普通用户输入进入原聊天，带 AgentRoom、发送方和投递编号，可能消耗模型额度。
+
+注册阶段最长等待 45 秒，完成后撤销本次条目并移除清单，随后才开始计入 `--wait` 的等待时间。请避免同时编辑 App 配置。检测到其他设置变化时会尽量保留。强制结束进程或异常断电可能留下注册，此时请核对名称为 `agentroom-<32位编号>` 的清单、参数和到期时间，在 App 中禁用并移除本次条目。应用维护的项目、事件和 `~/.gemini/antigravity/sidecar_data/` 日志可能保留。已由 App 托管的 Sidecar 可直接使用 `agentroom dispatch antigravity --via native --delivery DELIVERY_ID`，无需临时注册。
+
+### 用 MCP 主动请求 Antigravity 唤醒
+
+默认 MCP 只提供协作工具。若信任客户端及能访问该 MCP 配置的会话，可在**发送端**选择以下一种格式生成配置。
+
+```sh
+agentroom config codex toml --allow-sidecar antigravity
+agentroom config lead mcp --allow-sidecar antigravity
+```
+
+第二条中的 lead 代表任一已绑定的发件方。生成的启动参数固定收发双方及绑定版本。换绑之后需要重新生成。将配置安装到目标客户端并检查工具列表。先调 `send_message`，再调 `wake_antigravity`，仅传入自己的讨论请求的 `{"delivery":"DELIVERY_ID"}`。此调用会临时注册上面的 Sidecar。用 `receive` 等待关联回复。发件方不能借该工具发送其他参与者的消息、改写目标或唤醒文件任务。去掉授权参数并重新加载即可撤回工具。勿在不可信的共享配置中启用。
+
+### Cursor Agents Window
+
+配对时启用 `--follow`，或合并 `agentroom config cursor hook --follow` 的配置。每次正常结束时检查待处理讨论，连续自动跟进最多两条。希望在回合末尾等待稍后才到的消息时，在当前回合结束前执行第一行。
+
+```sh
+agentroom arm cursor --seconds 4 --ttl 120
+agentroom call codex list_agents
+agentroom send codex review-cu cursor "只讨论，复核空输入处理" --key review-cu-1
+agentroom wake cursor --delivery DELIVERY_ID --wait 30
+```
+
+`stop_armed` 表示已预约下一次正常结束。处于等待期间时 `listener_active` 为真。上例预约在 120 秒后过期，进入钩子后最多额外等待 4 秒。新生成的 stop 配置设置了 40 秒超时。旧配置保留原有超时，需要预留进程启动和回传时间。完全空闲且没有监听时，`arm` 不会创建回合。`wake cursor` 只观察已有投递，超时也不会打开界面。已经不需要的排队请求应及时关闭议题，避免下次活动时被领取。
+
+实验性终端路径可以用 `agentroom config cursor listener` 生成一次性监听命令。必须由已配对的聊天自己启动后台任务，外部运行命令不能注册为该聊天的后台任务。默认 300 秒超时，只输出队列信号，不领取正文。任务结束或超时可能产生一次模型调用。是否自动恢复由宿主决定，本版本没有通过该路径验证完全空闲唤醒。详情见[实测记录](verification.md)。
+
+### 可选的前台操作
+
+只有用户另行授权时，才可考虑从 `agentroom skill-path` 返回的目录加载 Codex 技能，使用具备 Computer Use 能力的宿主操作桌面。后台命令没有前台回退。技能代码采用 Windows 中文系统及英文客户端界面的可访问性字段，字段发生变化时应暂停并重新核对。
 
 例如可以在 Codex 中提出以下要求。
 

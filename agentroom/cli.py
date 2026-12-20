@@ -30,6 +30,29 @@ def parser():
     listen = sub.add_parser("pair-hook", help="Internal hook invoked by the paired client")
     listen.add_argument("name")
     listen.add_argument("code")
+    watch_cursor = sub.add_parser(
+        "listen", help="Run from a paired Cursor chat as a one-shot background command"
+    )
+    watch_cursor.add_argument("name")
+    watch_cursor.add_argument("--generation", required=True, type=int)
+    watch_cursor.add_argument("--timeout", default=300, type=int)
+    arm = sub.add_parser("arm", help="Wait briefly at the next completed Cursor stop hook")
+    arm.add_argument("name")
+    arm.add_argument("--seconds", type=int, default=4)
+    arm.add_argument("--ttl", type=int, default=120)
+    wake = sub.add_parser("wake", help="Attempt a background delivery without desktop input")
+    wake.add_argument("name", help="Target binding")
+    wake.add_argument("--delivery", required=True)
+    wake.add_argument("--wait", type=int, default=30, help="Wait for the matching answer in seconds")
+    wake.add_argument(
+        "--temporary-sidecar", action="store_true", help="Register one expiring Antigravity App Sidecar"
+    )
+    child = sub.add_parser("_sidecar", help="Internal one-shot App Sidecar")
+    child.add_argument("name")
+    child.add_argument("--generation", type=int, required=True)
+    child.add_argument("delivery")
+    child.add_argument("key")
+    child.add_argument("expiry", type=int)
     demo = sub.add_parser("demo", help="Isolated three-party protocol demo or real local inference")
     demo.add_argument("--model", help="Local Ollama model to use for both independent workers")
     demo.add_argument("--timeout", type=int, default=150)
@@ -63,7 +86,19 @@ def parser():
                 "--follow", action="store_true", help="Enable bounded stop continuation for discussions"
             )
         if action == "config":
-            c.add_argument("kind", choices=["mcp", "hook", "toml"])
+            c.add_argument("kind", choices=["mcp", "hook", "toml", "listener"])
+            c.add_argument(
+                "--allow-sidecar",
+                metavar="TARGET",
+                help="Opt in to the MCP wake tool for one paired Antigravity App chat",
+            )
+        if action == "mcp":
+            c.add_argument(
+                "--sidecar",
+                nargs=2,
+                metavar=("TARGET", "GENERATION"),
+                help="Pin an optional Antigravity wake target",
+            )
         if action in ("send", "history", "notify", "watch"):
             c.add_argument("topic")
         if action == "send":
@@ -141,22 +176,45 @@ def run(a):
         return pairing.handle(store, a.name, a.code, json.load(sys.stdin.buffer))
     if a.cmd == "bind":
         return store.bind(a.name, a.client, a.session, a.instance, a.replace)
-    agent = store.agent(a.name, a.generation)
+    agent = store.agent(a.name, getattr(a, "generation", None))
+    if a.cmd == "arm":
+        from .listener import arm
+
+        return arm(agent, a.seconds, a.ttl)
+    if a.cmd == "listen":
+        from .listener import listen
+
+        return listen(agent, a.timeout)
+    if a.cmd == "_sidecar":
+        from .sidecar import run_child
+
+        return run_child(agent, a.delivery, a.key, a.expiry)
+    if a.cmd == "wake":
+        from .background import wake
+
+        return wake(agent, a.delivery, a.wait, a.temporary_sidecar)
     if a.cmd == "mcp":
-        mcp.serve(agent)
+        target = store.agent(a.sidecar[0], int(a.sidecar[1])) if a.sidecar else None
+        mcp.serve(agent, target)
         return None
     if a.cmd == "hook":
         return native.hook(agent, json.load(sys.stdin.buffer), a.follow)
     if a.cmd == "config":
+        require(not a.allow_sidecar or a.kind in ("mcp", "toml"), "Sidecar grants require an MCP config")
+        if a.kind == "listener":
+            require(agent.binding["client"] == "cursor", "Cursor binding required")
+            return native.shell_command(
+                [*native.command(store), "listen", agent.name, "--generation", str(agent.version)]
+            )
         if a.kind == "toml":
-            server = native.config(agent, "mcp")["mcpServers"]["agentroom"]
+            server = native.config(agent, "mcp", allow_sidecar=a.allow_sidecar)["mcpServers"]["agentroom"]
             return (
                 "[mcp_servers.agentroom]\ncommand = "
                 + json.dumps(server["command"], ensure_ascii=False)
                 + "\nargs = "
                 + json.dumps(server["args"], ensure_ascii=False)
             )
-        return native.config(agent, a.kind, a.follow)
+        return native.config(agent, a.kind, a.follow, a.allow_sidecar)
     if a.cmd == "call":
         return mcp.call(agent, a.tool, json.loads(a.args) if a.args != "-" else json.load(sys.stdin.buffer))
     if a.cmd == "send":

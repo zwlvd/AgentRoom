@@ -38,3 +38,11 @@ CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY, agent TEXT NOT NULL, generation INTEGER NOT NULL, transport TEXT NOT NULL,
     operation TEXT NOT NULL, outcome TEXT NOT NULL, created REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS listeners (
+    agent TEXT PRIMARY KEY REFERENCES agents, generation INTEGER NOT NULL,
+    token TEXT NOT NULL, expires REAL NOT NULL, heartbeat REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS stop_windows (
+    agent TEXT PRIMARY KEY REFERENCES agents, generation INTEGER NOT NULL,
+    expires REAL NOT NULL, seconds INTEGER NOT NULL
+);
