@@ -1,0 +1,216 @@
+"""AgentRoom operator CLI. Adapter identities are pinned at process startup."""
+
+import argparse
+import json
+import os
+import shutil
+import sqlite3
+import sys
+import time
+from pathlib import Path
+
+from . import __version__, mcp, native
+from .store import CLIENTS, Store, require
+
+
+def parser():
+    p = argparse.ArgumentParser(prog="agentroom", description="Local project-scoped agent collaboration")
+    p.add_argument("--version", action="version", version=__version__)
+    p.add_argument("-w", "--workspace", default=".")
+    p.add_argument("--home", help="State directory outside the workspace")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("doctor", help="Check local executables without reading chat histories")
+    sub.add_parser("events", help="Show recent transport metadata without prompts or responses")
+    sub.add_parser("skill-path", help="Locate the bundled Codex collaboration skill")
+    pair = sub.add_parser("pair", help="Generate a workspace hook and 10-minute pairing phrase")
+    pair.add_argument("name")
+    pair.add_argument("--client", choices=("cursor", "antigravity"), required=True)
+    pair.add_argument("--instance", default="local")
+    pair.add_argument("--follow", action="store_true")
+    listen = sub.add_parser("pair-hook", help="Internal hook invoked by the paired client")
+    listen.add_argument("name")
+    listen.add_argument("code")
+    demo = sub.add_parser("demo", help="Isolated three-party protocol demo or real local inference")
+    demo.add_argument("--model", help="Local Ollama model to use for both independent workers")
+    demo.add_argument("--timeout", type=int, default=150)
+    bind = sub.add_parser("bind", help="Register one native chat or logical agent")
+    bind.add_argument("name")
+    bind.add_argument("--client", choices=CLIENTS, default="local")
+    bind.add_argument("--session")
+    bind.add_argument("--instance", default="local")
+    bind.add_argument("--replace", action="store_true")
+    for action in (
+        "mcp",
+        "hook",
+        "config",
+        "send",
+        "receive",
+        "history",
+        "call",
+        "reply",
+        "dispatch",
+        "notify",
+        "check",
+        "unreserve",
+        "worker",
+        "watch",
+    ):
+        c = sub.add_parser(action)
+        c.add_argument("name", help="Local binding name")
+        c.add_argument("--generation", type=int, required=action in ("mcp", "hook"))
+        if action in ("hook", "config"):
+            c.add_argument(
+                "--follow", action="store_true", help="Enable bounded stop continuation for discussions"
+            )
+        if action == "config":
+            c.add_argument("kind", choices=["mcp", "hook", "toml"])
+        if action in ("send", "history", "notify", "watch"):
+            c.add_argument("topic")
+        if action == "send":
+            c.add_argument("targets", help="Comma-separated names")
+            c.add_argument("body")
+            c.add_argument("--round", type=int, default=1)
+            c.add_argument("--key")
+            c.add_argument("--note", action="store_true")
+        if action == "receive":
+            c.add_argument("--topic")
+            c.add_argument("--wait", type=float, default=0)
+            c.add_argument("--replay", action="store_true")
+        if action in ("reply", "check", "unreserve"):
+            c.add_argument("delivery")
+        if action == "unreserve":
+            c.add_argument("--verified-unsent", required=True, action="store_true")
+        if action == "reply":
+            c.add_argument("body")
+        if action == "call":
+            c.add_argument("tool", choices=mcp.TOOLS)
+            c.add_argument("args", nargs="?", default="{}", help="JSON arguments or '-' for stdin")
+        if action == "dispatch":
+            c.add_argument("--delivery")
+            c.add_argument("--via", choices=["desktop", "native"], default="desktop")
+        if action in ("dispatch", "notify", "watch"):
+            c.add_argument("--resume", action="store_true")
+        if action == "worker":
+            c.add_argument("--model", required=True)
+            c.add_argument("--role", default="Review this request carefully.")
+        if action in ("worker", "watch"):
+            c.add_argument("--timeout", type=int, default=120)
+        if action in ("notify", "watch"):
+            c.add_argument(
+                "--digest", action="store_true", help="Include up to 3000 characters of peer results"
+            )
+        if action == "watch":
+            c.add_argument(
+                "--wait-all", action="store_true", help="Group replies until peers finish or time runs out"
+            )
+    return p
+
+
+def doctor():
+    programs = {p: shutil.which(p) for p in ("codex", "cursor", "agentapi", "ollama")}
+    for client in ("cursor", "antigravity"):
+        exe = Path.home() / "AppData/Local/Programs" / client / f"{client}.exe"
+        if exe.is_file():
+            programs[f"{client}_default_install"] = str(exe)
+    return {
+        "python": sys.version.split()[0],
+        "sqlite": sqlite3.sqlite_version,
+        "programs": programs,
+        "sidecar_environment": bool(os.getenv("ANTIGRAVITY_LS_ADDRESS")),
+        "note": "An installation is not proof of a running or paired client.",
+    }
+
+
+def run(a):
+    if a.cmd == "skill-path":
+        return str(Path(__file__).resolve().with_name("agentroom-collab"))
+    if a.cmd == "doctor":
+        return doctor()
+    if a.cmd == "demo":
+        from .workers import demo
+
+        return demo(a.model, a.timeout)
+    store = Store(a.workspace, a.home)
+    if a.cmd == "events":
+        return store.events()
+    if a.cmd in ("pair", "pair-hook"):
+        from . import pairing
+
+        if a.cmd == "pair":
+            return pairing.prepare(store, a.name, a.client, a.instance, a.follow)
+        return pairing.handle(store, a.name, a.code, json.load(sys.stdin.buffer))
+    if a.cmd == "bind":
+        return store.bind(a.name, a.client, a.session, a.instance, a.replace)
+    agent = store.agent(a.name, a.generation)
+    if a.cmd == "mcp":
+        mcp.serve(agent)
+        return None
+    if a.cmd == "hook":
+        return native.hook(agent, json.load(sys.stdin.buffer), a.follow)
+    if a.cmd == "config":
+        if a.kind == "toml":
+            server = native.config(agent, "mcp")["mcpServers"]["agentroom"]
+            return (
+                "[mcp_servers.agentroom]\ncommand = "
+                + json.dumps(server["command"], ensure_ascii=False)
+                + "\nargs = "
+                + json.dumps(server["args"], ensure_ascii=False)
+            )
+        return native.config(agent, a.kind, a.follow)
+    if a.cmd == "call":
+        return mcp.call(agent, a.tool, json.loads(a.args) if a.args != "-" else json.load(sys.stdin.buffer))
+    if a.cmd == "send":
+        result = agent.send_message(a.topic, a.targets.split(","), a.body, not a.note, a.round, a.key)
+        store.record(agent.binding, "cli", "send_message", "ok")
+        return result
+    if a.cmd == "receive":
+        return agent.receive(a.topic, a.wait, a.replay)
+    if a.cmd == "reply":
+        return agent.reply(a.delivery, a.body)
+    if a.cmd == "history":
+        return agent.get_history(a.topic)
+    if a.cmd == "dispatch":
+        return native.dispatch(agent, a.delivery, a.via, a.resume) or {"idle": True}
+    if a.cmd == "check":
+        return native.check(agent, a.delivery)
+    if a.cmd == "unreserve":
+        return native.unreserve(agent, a.delivery)
+    if a.cmd in ("notify", "watch"):
+        if a.cmd == "notify":
+            return native.notify_codex(agent, a.topic, a.resume, a.digest)
+        require(1 <= a.timeout <= 3600, "timeout must be 1..3600")
+        until = time.monotonic() + a.timeout
+        while time.monotonic() < until:
+            native.reconcile(agent, a.topic)
+            with agent.tx(False) as db:
+                pending = agent._pending(db, a.topic)
+                closed = db.execute("SELECT closed FROM discussions WHERE topic=?", (a.topic,)).fetchone()
+            if closed and closed["closed"]:
+                return {"notified": [], "closed": True}
+            if not (a.wait_all and pending):
+                result = native.notify_codex(agent, a.topic, a.resume, a.digest)
+                if result["notified"]:
+                    return result
+            time.sleep(0.75)
+        result = native.notify_codex(agent, a.topic, a.resume, a.digest)
+        with agent.tx(False) as db:
+            return {**result, "timeout": True, "pending": agent._pending(db, a.topic)}
+    if a.cmd == "worker":
+        from .workers import worker
+
+        return worker(agent, a.model, a.role, a.timeout)
+
+
+def main():
+    a = parser().parse_args()
+    try:
+        result = run(a)
+        if result is not None:
+            output = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False, indent=2)
+            sys.stdout.buffer.write((output + "\n").encode())
+    except (ValueError, OSError, sqlite3.Error, RuntimeError, TypeError, OverflowError) as exc:
+        if a.cmd in ("hook", "pair-hook"):
+            print("{}")
+            return
+        print(f"AgentRoom: {exc}", file=sys.stderr)
+        raise SystemExit(2) from None

@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.venv/
+*.egg-info/
+build/
+dist/
+.local/
+*.sqlite*
+.env*
+.cursor/
+.agents/
+.codex/
+AgentRoom_架构设计与开发交接.md

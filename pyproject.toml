@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=65", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agentroom-local"
+version = "0.1.0"
+description = "Local project-scoped collaboration for desktop agents, MCP clients and Ollama"
+requires-python = ">=3.11"
+readme = "README.md"
+dependencies = []
+
+[project.scripts]
+agentroom = "agentroom.cli:main"
+
+[tool.setuptools]
+packages = ["agentroom"]
+[tool.setuptools.package-data]
+agentroom = ["schema.sql", "agentroom-collab/*.md", "agentroom-collab/*.js"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
