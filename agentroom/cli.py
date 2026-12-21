@@ -21,7 +21,11 @@ def parser():
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("doctor", help="Check local executables without reading chat histories")
     sub.add_parser("events", help="Show recent transport metadata without prompts or responses")
-    sub.add_parser("skill-path", help="Locate the bundled Codex collaboration skill")
+    sub.add_parser("skill-path", help="Locate the bundled AgentRoom skill source")
+    skill = sub.add_parser("skill-install", help="Install the portable agentroom-collab skill or export it")
+    dest = skill.add_mutually_exclusive_group()
+    dest.add_argument("--root", type=Path, help="Parent skills directory (default ~/.agents/skills)")
+    dest.add_argument("--zip", type=Path, help="Create a standalone skill archive instead of installing")
     pair = sub.add_parser("pair", help="Generate a workspace hook and 10-minute pairing phrase")
     pair.add_argument("name")
     pair.add_argument("--client", choices=("cursor", "antigravity"), required=True)
@@ -40,6 +44,25 @@ def parser():
     arm.add_argument("name")
     arm.add_argument("--seconds", type=int, default=4)
     arm.add_argument("--ttl", type=int, default=120)
+    standby = sub.add_parser("standby", help="Manage a bounded Cursor background subscription")
+    steps = standby.add_subparsers(dest="step", required=True)
+    for step in ("start", "wait", "status", "stop", "ask"):
+        arg = steps.add_parser(step)
+        arg.add_argument("name")
+        arg.add_argument("topic")
+        arg.add_argument("--generation", type=int, required=step == "wait")
+        if step == "ask":
+            arg.add_argument("body")
+            arg.add_argument("--key", required=True)
+            arg.add_argument("--wait", type=int, default=45)
+        if step == "start":
+            arg.add_argument("--sender", required=True)
+            arg.add_argument("--ttl", type=int, default=28800)
+            arg.add_argument("--rounds", type=int, default=20)
+            arg.add_argument("--mode", choices=["hook", "terminal"], default="hook")
+            arg.add_argument(
+                "--window", type=int, help="Maximum seconds at each stop hook (default: remaining TTL)"
+            )
     wake = sub.add_parser("wake", help="Attempt a background delivery without desktop input")
     wake.add_argument("name", help="Target binding")
     wake.add_argument("--delivery", required=True)
@@ -86,6 +109,9 @@ def parser():
                 "--follow", action="store_true", help="Enable bounded stop continuation for discussions"
             )
         if action == "config":
+            c.add_argument(
+                "--standby", action="store_true", help="Allow bounded multi-round waits in a Cursor stop hook"
+            )
             c.add_argument("kind", choices=["mcp", "hook", "toml", "listener"])
             c.add_argument(
                 "--allow-sidecar",
@@ -159,6 +185,10 @@ def doctor():
 def run(a):
     if a.cmd == "skill-path":
         return str(Path(__file__).resolve().with_name("agentroom-collab"))
+    if a.cmd == "skill-install":
+        from .skill import package
+
+        return package(a.root, a.zip)
     if a.cmd == "doctor":
         return doctor()
     if a.cmd == "demo":
@@ -177,6 +207,16 @@ def run(a):
     if a.cmd == "bind":
         return store.bind(a.name, a.client, a.session, a.instance, a.replace)
     agent = store.agent(a.name, getattr(a, "generation", None))
+    if a.cmd == "standby":
+        from . import standby
+
+        if a.step == "start":
+            return standby.start(agent, a.topic, a.sender, a.ttl, a.rounds, a.mode, a.window)
+        if a.step == "ask":
+            result = agent.ask_cursor(a.topic, a.body, a.key, a.wait)
+            store.record(agent.binding, "cli", "ask_cursor", result["state"])
+            return result
+        return {"status": standby.status, "wait": standby.wait, "stop": standby.stop}[a.step](agent, a.topic)
     if a.cmd == "arm":
         from .listener import arm
 
@@ -200,6 +240,12 @@ def run(a):
     if a.cmd == "hook":
         return native.hook(agent, json.load(sys.stdin.buffer), a.follow)
     if a.cmd == "config":
+        if a.standby:
+            require(
+                a.kind == "hook" and agent.binding["client"] == "cursor" and not a.allow_sidecar,
+                "Standby requires a Cursor hook",
+            )
+            return native.config(agent, "hook", True, standby=True)
         require(not a.allow_sidecar or a.kind in ("mcp", "toml"), "Sidecar grants require an MCP config")
         if a.kind == "listener":
             require(agent.binding["client"] == "cursor", "Cursor binding required")

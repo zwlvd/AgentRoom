@@ -1,0 +1,155 @@
+"""Run exactly the portable scripts that a skill consumer gets, outside the checkout."""
+
+import json
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import uuid
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from agentroom import native, skill, standby
+from agentroom.store import RoomError, Store
+
+
+class SkillTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir=Path.cwd())
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        self.root = self.base / "项目 #1"
+        self.root.mkdir()
+        self.home = self.base / "room data"
+        self.parent = self.base / "skills"
+        self.install = self.parent / skill.NAME
+        self.script = self.install / "scripts" / "room.py"
+        self.me = ("--as", "lead", "--generation", "1")
+
+    def cli(self, *args, stdin=None, error=None):
+        p = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-S",
+                str(self.script),
+                "-w",
+                str(self.root),
+                "--home",
+                str(self.home),
+                *args,
+            ],
+            input=stdin,
+            check=False,
+            cwd=self.root,
+            capture_output=True,
+            encoding="utf-8",
+            timeout=15,
+        )
+        if error:
+            self.assertEqual(p.returncode, 2, p.stderr)
+            self.assertIn(error, p.stderr)
+        else:
+            self.assertEqual(p.returncode, 0, p.stderr)
+            return json.loads(p.stdout)
+
+    def test_install_idempotent_preserves_edits_and_never_creates_project(self):
+        self.assertEqual(skill.package(self.parent)["status"], "installed")
+        self.script.write_bytes(self.script.read_bytes().replace(b"\n", b"\r\n"))
+        self.assertEqual(skill.package(self.parent)["status"], "unchanged")
+        (self.root / "agentroom.py").write_text("raise RuntimeError('shadow')", encoding="utf-8")
+        self.assertEqual(self.cli("status")["state"], "not_configured")
+        self.cli(*self.me, "call", "list_agents", error="not configured")
+        self.assertFalse(self.home.exists())
+        path = self.install / "SKILL.md"
+        path.write_text("local edit", encoding="utf-8")
+        with self.assertRaises(RoomError):
+            skill.package(self.parent)
+        self.assertEqual(path.read_text(encoding="utf-8"), "local edit")
+
+    def test_zip_can_exchange_and_acknowledge_messages_without_pip(self):
+        archive = self.base / "agentroom.zip"
+        skill.package(archive=archive)
+        with self.assertRaises(FileExistsError):
+            skill.package(archive=archive)
+        with zipfile.ZipFile(archive) as z:
+            names = z.namelist()
+            self.assertEqual(set(names), {f"{skill.NAME}/{name}" for name in skill.files()})
+            self.assertFalse(any("guard.js" in name or ".sqlite" in name for name in names))
+            z.extractall(self.parent)
+        s = Store(self.root, self.home)
+        self.assertEqual(self.cli("status")["state"], "unpaired")
+        s.bind("lead")
+        s.bind("peer")
+        msg = {"topic": "q", "targets": ["peer"], "body": "复核空输入", "key": "q1"}
+        sent = self.cli(*self.me, "call", "send_message", "-", stdin=json.dumps(msg, ensure_ascii=False))
+        got = self.cli("--as", "peer", "call", "receive", '{"topic":"q"}')["messages"][0]
+        self.assertEqual(got["body"], msg["body"])
+        self.assertEqual(got["delivery"], sent["deliveries"][0]["id"])
+        self.cli("--as", "peer", "call", "reply", json.dumps({"delivery": got["delivery"], "body": "OK"}))
+        reply = self.cli(*self.me, "call", "receive", '{"topic":"q"}')["messages"][0]
+        self.assertEqual((reply["sender"], reply["parent"], reply["body"]), ("peer", sent["seq"], "OK"))
+        ack = self.cli(*self.me, "call", "acknowledge", json.dumps({"delivery": reply["delivery"]}))
+        self.assertTrue(ack["first"])
+        self.cli(*self.me, "call", "dispatch", error="invalid choice")
+        s.bind("lead", session="new", replace=True)
+        self.cli(*self.me, "call", "list_agents", error="Expired binding")
+
+    def paired(self):
+        skill.package(self.parent)
+        s = Store(self.root, self.home)
+        s.bind("lead")
+        s.bind("cu", "cursor", str(uuid.uuid4()))
+        cu = s.agent("cu")
+        standby.start(cu, "review", "lead", ttl=60, rounds=2, window=15)
+        return s.agent("lead"), cu
+
+    def test_expiry_never_enqueues_or_reveals_session(self):
+        lead, cu = self.paired()
+        with cu.tx() as db:
+            db.execute("UPDATE cursor_standby SET expires=0")
+        status = self.cli("status")
+        self.assertNotIn(cu.binding["session"], json.dumps(status))
+        self.assertEqual(status["agents"][0]["last_standby"]["state"], "expired")
+        self.cli(*self.me, "ask", "review", "r0", "hello", "--wait", "0", error="expired")
+        self.assertEqual(lead.standby_status("review")["sent"], 0)
+
+    def test_standby_timeout_retry_and_second_round_with_simulated_hook(self):
+        lead, cu = self.paired()
+        data = {
+            "conversation_id": cu.binding["session"],
+            "workspace_roots": [str(self.root)],
+            "status": "completed",
+        }
+
+        def hook(event, **fields):
+            return native.hook(cu, dict(data, hook_event_name=event, **fields), True)
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            try:
+                for i in range(2):
+                    waiter = pool.submit(hook, "stop", loop_count=i)
+                    deadline = time.monotonic() + 7
+                    while time.monotonic() < deadline and lead.standby_status("review")["state"] != "ready":
+                        time.sleep(0.05)
+                    peer = self.cli("status")["agents"][0]
+                    self.assertEqual(peer["standby"]["state"], "ready")
+                    args = (*self.me, "ask", "review", f"r{i}", f"测试 {i}", "--wait", "0")
+                    first = self.cli(*args)
+                    self.assertFalse(first["confirmed"])
+                    prompt = waiter.result(timeout=5)["followup_message"]
+                    tag = "AR-" + first["delivery"]
+                    self.assertIn(tag, prompt)
+                    hook("beforeSubmitPrompt", prompt=prompt)
+                    hook("afterAgentResponse", text=f"{tag} 答案 {i}")
+                    retry = self.cli(*args)
+                    self.assertTrue(retry["confirmed"])
+                    self.assertEqual(retry["delivery"], first["delivery"])
+                    self.assertEqual(retry["answer"], f"答案 {i}")
+                    self.assertEqual(retry["attempts"], 1)
+                    self.assertFalse(lead.receive("review")["messages"])
+                self.assertEqual(lead.standby_status("review")["sent"], 2)
+            finally:
+                lead.close_discussion("review", "test ended")

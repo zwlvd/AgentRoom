@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const check = require("../agentroom/agentroom-collab/guard.js");
+const check = require("../agentroom/desktop/guard.js");
 const session = "12345678-1234-4000-8000-000000000000";
 const delivery = "ab".repeat(16);
 const prompt = "[AgentRoom AR-" + delivery + "] hello";

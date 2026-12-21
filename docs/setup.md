@@ -1,5 +1,25 @@
 # 配对与使用
 
+## 安装协作 Skill
+
+Python 3.11+。在源码目录使用 `python -m agentroom`，已安装 wheel 时也可直接用 `agentroom`。下面三条命令分别用于个人安装、指定技能目录、导出便携包，任选一种。
+
+```sh
+python -m agentroom skill-install
+python -m agentroom skill-install --root "PROJECT/.agents/skills"
+python -m agentroom skill-install --zip "agentroom-collab.zip"
+```
+
+默认目标为 `~/.agents/skills/agentroom-collab/`，支持该用户目录的 [Codex](https://developers.openai.com/codex/skills/)、[Cursor](https://cursor.com/docs/context/skills) 和 [Antigravity](https://antigravity.google/docs/skills/) 可共用一份。避免同时在多个目录安装同名副本。相同内容重复安装会显示 `unchanged`，不同版本请先把旧目录备份到技能搜索路径之外。压缩包已有顶层目录，直接解压到 skills 下。`skill-path` 返回源码位置，单独复制源码里的子目录会缺少运行模块。
+
+新对话中可以说“问下 Cursor，刚才的方案有哪些遗漏”。未自动触发时可在 Codex 中输入 `$agentroom-collab`。对于只展示技能名的客户端，可在项目说明中加一句“用户点名其他本地 Agent 参与时优先用 $agentroom-collab，后台不可用时报告状态，不自动操作桌面”。普通编辑器问题无需协作。
+
+即使没有全局命令，安装包仍能用标准库查询和收发。把 SKILL_DIR 换成实际技能目录，PROJECT 换成配对根目录。使用自定义状态目录时在 `status` 前加 `--home "STATE"`。状态查询不会为新目录创建房间。脚本的 `call` 只提供核心 MCP 方法，首次接入、生成钩子和显式启用 Sidecar 请使用完整 CLI。
+
+```sh
+python -I "SKILL_DIR/scripts/room.py" -w "PROJECT" status
+```
+
 ## 1. 选择项目与主线程
 
 在可信项目根目录操作。以下示例假定已安装 wheel，三个程序在同一台电脑上以同一用户运行。先在没有敏感内容的独立目录、三条专用聊天中验证。不要把机器路径、原生会话 UUID 或生成的配置写入公开仓库。
@@ -87,6 +107,39 @@ agentroom config lead mcp --allow-sidecar antigravity
 
 ### Cursor Agents Window
 
+#### 初始化一次，连续讨论
+
+在同一项目、同一个原生聊天中使用。先完成第二节的绑定。在可信项目生成以下配置，合并 `hooks` 条目到项目的 `.cursor/hooks.json`，保留其他工具已有的条目。若已有旧版 AgentRoom 钩子，替换对应的条目以避免重复执行。更新包后须确保钩子的 Python 解释器指向更新后的安装。
+
+```sh
+agentroom config cursor hook --standby
+agentroom standby start cursor review-long --sender codex --ttl 28800 --rounds 20
+```
+
+第一行只打印配置，不会自动安装。它包含 beforeSubmitPrompt、afterAgentResponse、stop。stop 的超时和循环上限为长监听预留空间。仅在本机显式启动 standby 后才延长等待。若使用配对短语，请在配对完成后换成上述固定版本的配置。
+
+在目标聊天发一次“仅回复 ready 并结束，不使用工具”。随后使用下面的流程，发送端可全部通过 MCP 实现。默认时限为 8 小时、20 次讨论请求。最长可指定 24 小时、100 次。可用 `--window` 指定每次空闲等待的秒数，默认等到剩余总时限为零。客户端对超时和跟进次数可能另有限制。实际测过的时长和轮数见[实测记录](verification.md)。
+
+| 操作 | CLI | MCP |
+| --- | --- | --- |
+| 查看状态 | `agentroom standby status codex review-long` | `standby_status({"topic":"review-long"})` |
+| 就绪后提问并等待 | `agentroom standby ask codex review-long "检查边界条件" --key q1 --wait 45` | `ask_cursor({"topic":"review-long","body":"检查边界条件","key":"q1","wait":45})` |
+| 结束监听 | `agentroom standby stop cursor review-long` | `close_discussion({"topic":"review-long","conclusion":"已完成"})` |
+
+`ask_cursor` 等待 0 到 60 秒。`confirmed=true` 且 `state=replied` 时，`answer` 就是关联回复，已领取。展示后可用 `reply_delivery` 调用 `acknowledge`。也可分开调用 `send_message` 和 `receive` 并自行核对 sender 和 parent，两种收件方式任选一种。下一题等状态恢复 ready 后沿用议题、改用新 key。重试同一题沿用原 key 和参数。监听议题只接受绑定发件人的讨论请求，不派发文件任务。每个 Cursor 绑定一次仅支持一个此类议题。
+
+| 状态 | 含义 |
+| --- | --- |
+| waiting_for_listener | 未收到监听心跳或已失效。核对项目钩子是否启用，在该聊天正常完成一次回合 |
+| waiting_for_idle | 等待当前回合结束并留出 2 秒间隔 |
+| ready | 已配对的钩子正在等待，可发一题 |
+| queued、signaled、reserved、received | 已入队、已通知、已预留、已接收。此时均需继续等答复 |
+| complete、closed、expired、revoked | 已达轮数、已关闭、已到期、绑定失效。继续时应检查旧消息并启动新议题 |
+
+客户端必须保持运行。关闭客户端、重载钩子、手动中止、长时间休眠或进程崩溃可能使监听离线。若只丢失心跳且当前议题仍有效，可在原聊天正常完成一个回合恢复。已有在途编号时先核对实际历史。AgentRoom 不会靠发送空消息来维持会话。
+
+#### 只等待一次
+
 配对时启用 `--follow`，或合并 `agentroom config cursor hook --follow` 的配置。每次正常结束时检查待处理讨论，连续自动跟进最多两条。希望在回合末尾等待稍后才到的消息时，在当前回合结束前执行第一行。
 
 ```sh
@@ -102,11 +155,7 @@ agentroom wake cursor --delivery DELIVERY_ID --wait 30
 
 ### 可选的前台操作
 
-只有用户另行授权时，才可考虑从 `agentroom skill-path` 返回的目录加载 Codex 技能，使用具备 Computer Use 能力的宿主操作桌面。后台命令没有前台回退。技能代码采用 Windows 中文系统及英文客户端界面的可访问性字段，字段发生变化时应暂停并重新核对。
-
-例如可以在 Codex 中提出以下要求。
-
-> 使用 $agentroom-collab 让已配对的 Cursor Agents Window 和 Antigravity 各自评审输入校验，再互相复核。只讨论，不改文件。只用后台通道。缺席时告诉我卡在哪一步。
+协作技能和后台命令都没有前台回退。用户明确要求用界面投递时，另见[独立桌面流程](desktop.md)。
 
 ## 5. 共同开发
 

@@ -1,0 +1,6 @@
+interface:
+  display_name: "AgentRoom 协作"
+  short_description: "通过 MCP 和命令行与 Cursor、Antigravity 后台协作"
+  default_prompt: "使用 $agentroom-collab 让 Cursor 复核当前方案，并汇总回复。"
+policy:
+  allow_implicit_invocation: true

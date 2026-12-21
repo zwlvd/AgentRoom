@@ -49,22 +49,29 @@ def many(db, query, *args):
 
 
 class Store:
-    def __init__(self, workspace=".", home=None):
+    def __init__(self, workspace=".", home=None, *, access="create"):
+        require(access in ("create", "ro", "rw"), "Invalid database access")
+        self.access = access
         self.root = Path(canonical(workspace))
         require(self.root.is_dir(), "Workspace directory does not exist")
         self.home = Path(home or os.getenv("AGENTROOM_HOME") or Path.home() / ".agentroom").resolve()
         require(not self.home.is_relative_to(self.root), "State directory must be outside workspace")
         self.workspace = hashlib.sha256(str(self.root).encode()).hexdigest()
         folder = self.home / self.workspace
-        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.path = folder / "room.sqlite3"
+        if access != "create":
+            return
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         with self.tx(init=True) as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(Path(__file__).with_name("schema.sql").read_text(encoding="utf-8"))
 
     @contextmanager
     def tx(self, init=False, write=True):
-        db = sqlite3.connect(self.path, timeout=8, isolation_level=None)
+        require(self.access != "ro" or not (init or write), "Read-only access")
+        existing = self.access != "create"
+        path = self.path.as_uri() + "?mode=" + self.access if existing else self.path
+        db = sqlite3.connect(path, uri=existing, timeout=8, isolation_level=None)
         try:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA foreign_keys=ON")

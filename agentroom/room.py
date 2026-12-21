@@ -12,6 +12,49 @@ def content(value):
     return value
 
 
+def peers(db):
+    """Public routing metadata. Never expose chat identifiers or message bodies."""
+    from .listener import active
+    from .standby import current, last_inactive
+
+    agents = many(
+        db,
+        """SELECT name,client,generation,model,effort,seen,
+                  (SELECT count(*) FROM deliveries d WHERE d.target=a.name AND
+                  d.generation=a.generation AND needs_reply=1 AND state IN ('reserved','received'))
+                  AS outstanding FROM agents a ORDER BY name""",
+    )
+    for peer in agents:
+        if peer["client"] == "cursor":
+            peer["listener_active"] = active(db, peer["name"], peer["generation"])
+            subscription = current(db, peer["name"], peer["generation"])
+            if subscription:
+                peer["listener_active"] |= subscription["waiters"] > 0
+                peer["standby"] = {
+                    k: subscription[k]
+                    for k in (
+                        "state",
+                        "mode",
+                        "topic",
+                        "sender",
+                        "expires",
+                        "budget",
+                        "sent",
+                        "remaining",
+                    )
+                }
+            elif last := last_inactive(db, peer["name"], peer["generation"]):
+                peer["last_standby"] = last
+            peer["stop_armed"] = (
+                db.execute(
+                    "SELECT 1 FROM stop_windows WHERE agent=? AND generation=? AND expires>?",
+                    (peer["name"], peer["generation"], time.time()),
+                ).fetchone()
+                is not None
+            )
+    return agents
+
+
 class Agent:
     def __init__(self, store, binding):
         self.store = store
@@ -26,33 +69,27 @@ class Agent:
             yield db
 
     def list_agents(self):
-        """List participants with last observation, reported model and outstanding requests."""
-        from .listener import active
-
+        """Start here for local collaboration. Check self, participants and Cursor standby readiness."""
         with self.tx(False) as db:
-            agents = many(
-                db,
-                """SELECT name,client,generation,model,effort,seen,
-                          (SELECT count(*) FROM deliveries d WHERE d.target=a.name AND
-                          d.generation=a.generation AND needs_reply=1 AND state IN ('reserved','received'))
-                          AS outstanding FROM agents a ORDER BY name""",
-            )
-            for peer in agents:
-                if peer["client"] == "cursor":
-                    peer["listener_active"] = active(db, peer["name"], peer["generation"])
-                    peer["stop_armed"] = (
-                        db.execute(
-                            "SELECT 1 FROM stop_windows WHERE agent=? AND generation=? AND expires>?",
-                            (peer["name"], peer["generation"], time.time()),
-                        ).fetchone()
-                        is not None
-                    )
+            agents = peers(db)
             return {"workspace": self.store.workspace, "self": self.name, "agents": agents}
 
     def _open(self, db, topic):
         r = one(db, "SELECT * FROM discussions WHERE topic=?", identifier(topic))
         require(r["closed"] is None, "Discussion closed")
         return r
+
+    def standby_status(self, topic):
+        """Check a Cursor standby topic. Only send when ready. A signal alone is not a reply."""
+        from .standby import status
+
+        return status(self, topic)
+
+    def ask_cursor(self, topic, body, key, wait=45):
+        """Send a discussion on an open standby, wait up to 60s and receive its answer. Retry with the same key."""
+        from .standby import ask
+
+        return ask(self, topic, body, key, wait)
 
     def _post(self, db, topic, targets, body, needs_reply, round, kind, parent=None, key=None, task=None):
         content(body)
@@ -77,6 +114,10 @@ class Agent:
                     "Idempotency key already used with other arguments",
                 )
                 return old
+        if kind not in ("reply", "late"):
+            from .standby import check_request
+
+            check_request(db, self, topic, targets, kind)
         seq = db.execute(
             """INSERT INTO messages(topic,sender,generation,body,round,parent,kind,created,
                          request_key,task) VALUES(?,?,?,?,?,?,?,?,?,?)""",
@@ -133,6 +174,7 @@ class Agent:
                     db,
                     """SELECT m.*,d.id AS delivery,d.needs_reply,d.state AS previous FROM deliveries d
                            JOIN messages m ON m.seq=d.seq WHERE d.target=? AND d.generation=?
+                           AND (d.needs_reply=0 OR NOT EXISTS (SELECT 1 FROM cursor_standby b WHERE b.topic=m.topic))
                            AND (d.state IN ('queued','reserved') OR (? AND d.state='received' AND d.needs_reply=1))
                            AND (? IS NULL OR m.topic=?) AND (? IS NULL OR d.id=?) ORDER BY m.seq LIMIT 50""",
                     self.name,

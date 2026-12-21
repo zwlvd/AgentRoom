@@ -2,9 +2,17 @@
 
 在同一个项目里，让 Codex、Cursor **Agents Window**、Antigravity App 和其他本地 Agent 交换消息、分配任务、核对文件修改。主窗口可以是 Codex，接收方也可以直接向彼此提问。
 
-[上手与配对](docs/setup.md) · [架构与选型](docs/architecture.md) · [实测记录](docs/verification.md) · [Codex 协作技能](agentroom/agentroom-collab/SKILL.md)
+[上手与配对](docs/setup.md) · [架构与选型](docs/architecture.md) · [实测记录](docs/verification.md) · [协作 Skill](agentroom/agentroom-collab/SKILL.md)
 
-**v0.2 后台实测**　Windows 上，运行中的 Antigravity App 可以通过 CLI 或显式启用的 MCP 工具唤醒已配对的空闲旧会话。Cursor Agents Window 已验证原聊天的结束钩子可以等待新消息并自动续聊。完全空闲且没有监听的 Cursor 聊天仍需等下一次活动。详见[分阶段验收](docs/verification.md)。
+## 让 AI 知道怎么协作
+
+在源码根目录运行一次 `python -m agentroom skill-install`，或将[发布页](https://github.com/zwlvd/AgentRoom/releases)的 `agentroom-collab` 压缩包解压到 `~/.agents/skills/`。检查 `~/.agents/skills/agentroom-collab/SKILL.md` 存在。在已[配对](docs/setup.md)的项目里，新开对话即可尝试下面的说法。
+
+> 让 Cursor 复核空输入怎么处理，再问 Antigravity 有没有遗漏。只讨论，汇总两边的意见。
+
+技能优先检查 AgentRoom MCP。工具不可用时改用包内 Python 脚本。未配对或监听过期时说明原因，不自动操作桌面。模型没有自动选中时，可在 Codex 里显式输入 `$agentroom-collab`。安装技能不会自动配对、注册 MCP 或启动监听。
+
+**v0.3 新增 Cursor 多轮监听。** 在已配对的 Agents Window 聊天完成一次初始化，随后 Codex 可通过 MCP 或 CLI 发起多轮讨论。每轮生成结束后，Cursor 自己的 stop 钩子留在后台等待下一题。原聊天有独立的回合结束记录，等待期间无需反复调用模型。客户端关闭或监听退出后需要重新启动。详见[配置](docs/setup.md#cursor-agents-window)和[实测](docs/verification.md)。
 
 ## 先跑一次
 
@@ -31,12 +39,31 @@ python -m agentroom demo --model qwen3.5:9b --timeout 180
 | --- | --- | --- |
 | CLI、MCP stdio | 否 | 给已运行的参与者收发消息，等待回复，查历史，分工和登记文件 |
 | 本地 Ollama worker | 否 | 在有时限的进程中自动领取讨论请求、推理并回复 |
-| Cursor Agents Window 的 stop 钩子 | 否 | 在已配对会话正常结束时领取讨论。可用 arm 在下一次正常结束时短暂等待 |
+| Cursor Agents Window 的 standby | 仅首次启动聊天 | 在限定的议题和时间内每轮自动重新监听。也可用 arm 只等一次 |
 | Antigravity App 的 Sidecar | 否 | 通过 agentapi 校验目标并向原会话发送带来源的讨论。Stop 钩子和本地记录负责回收 |
 | Codex 的队列回调 | 否 | 将新结果的通知或经授权的短摘要排入绑定的原线程 |
-| Codex 协作技能与 Computer Use | 是 | 对已打开的原生聊天按项目、会话标识和草稿状态检查后投递。需要宿主支持和用户授权 |
+| `agentroom-collab` 技能 | 否 | 查状态并通过 MCP 或便携脚本协作 |
+| [独立的桌面辅助流程](docs/desktop.md) | 是 | 仅在用户明确要求时使用，由宿主核对窗口、项目、会话和草稿 |
 
 ### 从后台投递到原生聊天
+
+Cursor 长时间协作建议先生成项目钩子配置并将其合并到 `.cursor/hooks.json`。以下命令假定两个名字都已配对。
+
+```sh
+agentroom config cursor hook --standby
+agentroom standby start cursor review --sender codex --ttl 28800 --rounds 20
+```
+
+在已配对的 Cursor 原聊天里发一次普通短句，例如“只回复 ready，然后结束本轮”。看到 `state=ready` 后，从 Codex 端执行下面的命令。
+
+```sh
+agentroom standby status codex review
+agentroom standby ask codex review "请给出两个输入校验的边界条件" --key review-1 --wait 45
+```
+
+MCP 对应 `standby_status` 和 `ask_cursor`。收到 `confirmed=true` 且 `state=replied` 后读取 `answer`，回复已领取。超时重试沿用相同参数。新题等状态重新为 ready，沿用 review 并更换请求 key。结束监听时运行 `agentroom standby stop cursor review`。每次启动新监听使用新议题名。
+
+### 查询单条投递和主动唤醒 Antigravity
 
 先[配对](docs/setup.md)并通过 `send` 取得每个收件人自己的投递编号。下例中占位符分别替换成对应编号。
 

@@ -28,17 +28,32 @@ def prompt(row):
     )
 
 
-def reserve(agent, delivery=None, topic=None, *, discussion_only=False):
+def reserve(agent, delivery=None, topic=None, *, discussion_only=False, from_stop=False):
     """Claim a single wake attempt. An uncertain attempt must never be reissued automatically."""
     with agent.tx() as db:
         row = db.execute(
             """SELECT d.id,m.sender,m.topic,m.body,m.round,m.task FROM deliveries d
                     JOIN messages m ON m.seq=d.seq JOIN discussions c ON c.topic=m.topic
+                    LEFT JOIN cursor_standby b ON b.topic=m.topic
+                    LEFT JOIN cursor_signals s ON s.delivery=d.id AND s.topic=b.topic
                     WHERE d.target=? AND d.generation=? AND d.state='queued' AND d.needs_reply=1
                     AND c.closed IS NULL AND (? IS NULL OR d.id=?) AND (? IS NULL OR m.topic=?)
                     AND (?=0 OR m.kind='request')
-                    ORDER BY m.seq LIMIT 1""",
-            (agent.name, agent.version, delivery, delivery, topic, topic, discussion_only),
+                    AND (b.topic IS NULL OR (? AND s.delivery IS NOT NULL AND b.expires>?
+                         AND b.target=d.target AND b.generation=d.generation AND b.sender=m.sender
+                         AND b.source_version=m.generation AND m.kind='request'))
+                    ORDER BY s.delivery IS NULL,m.seq LIMIT 1""",
+            (
+                agent.name,
+                agent.version,
+                delivery,
+                delivery,
+                topic,
+                topic,
+                discussion_only,
+                from_stop,
+                time.time(),
+            ),
         ).fetchone()
         if not row:
             return None
@@ -287,6 +302,10 @@ def hook(agent, data, follow=False):
     if session != b["session"] or data.get("rootConversationId") not in (None, "", session):
         return {}
     event = data.get("hook_event_name" if cursor else "hookEventName")
+    if cursor and follow:
+        from .standby import observe
+
+        observe(agent, event, data)
     if event in ("beforeSubmitPrompt", "PreInvocation", "afterAgentResponse", "stop", "Stop"):
         agent.store.record(b, "hook", event, "matched")
     effort = next(
@@ -313,18 +332,16 @@ def hook(agent, data, follow=False):
                 (agent.name, agent.version),
             ).fetchone()
         answer = _last_answer(data, session) if outstanding else ""
-    elif (
-        cursor
-        and follow
-        and event == "stop"
-        and data.get("status") == "completed"
-        and data.get("loop_count", 0) < 2
-    ):
-        if data.get("loop_count", 0) == 0:
-            from .listener import on_stop
+    elif cursor and follow and event == "stop" and data.get("status") == "completed":
+        from . import listener, standby
 
-            on_stop(agent)
-        job = reserve(agent, discussion_only=True)
+        loop = data.get("loop_count", 0)
+        managed, topic = standby.on_stop(agent, loop)
+        if managed and not topic or not managed and loop >= 2:
+            return {}
+        if not managed and loop == 0:
+            listener.on_stop(agent)
+        job = reserve(agent, topic=topic, discussion_only=True, from_stop=True)
         if job:
             agent.store.record(b, "hook", "followup_message", "reserved")
         return {"followup_message": job["prompt"]} if job else {}
@@ -359,7 +376,7 @@ def command(store):
     ]
 
 
-def config(agent, kind, follow=False, allow_sidecar=None):
+def config(agent, kind, follow=False, allow_sidecar=None, *, standby=False):
     args = [*command(agent.store), kind, agent.name, "--generation", str(agent.version)]
     if kind == "mcp":
         if allow_sidecar:
@@ -376,7 +393,11 @@ def config(agent, kind, follow=False, allow_sidecar=None):
         return {"mcpServers": {"agentroom": {"command": args[0], "args": args[1:]}}}
     if follow:
         args.append("--follow")
-    return hook_config(agent.binding["client"], args, follow)
+    settings = hook_config(agent.binding["client"], args, follow)
+    if standby:
+        require(agent.binding["client"] == "cursor" and follow, "Standby requires a Cursor follow hook")
+        settings["hooks"]["stop"][0].update(timeout=86415, loop_limit=100)
+    return settings
 
 
 def shell_command(args):

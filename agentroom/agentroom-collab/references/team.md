@@ -1,0 +1,26 @@
+# 协作分支
+
+## 普通收发和多人复核
+
+- 发送方调用 `send_message(topic, targets, body, key=...)`。targets 使用实际参与者名的数组。保存返回的 `seq` 和每端的 `deliveries[].id`。同一请求重试保持所有参数不变。普通议题与 Cursor standby 分开，后者只允许指定发送方向单个 Cursor 提讨论题。
+- 每个已运行的接收方用 `receive(topic, wait=15)` 领取，并用 `reply(delivery, body)` 回答需要回复的请求。等待期间有任意一条消息就可能提前返回。按约定期限检查 `pending`。只把 `kind=reply`、`parent` 等于原 seq、sender 和 topic 相符的消息算作本次答复。展示后 `acknowledge(delivery)`。要查已读结果用 `get_history(topic)`。
+- 交叉复核时，先取独立意见，再把必要摘要作为下一轮问题发给对方。标明转述来源。每轮单独用 key，普通问题递增 `round`。请求结束时报告分歧和未收到的回复。只在明确结束议题时由创建者 `close_discussion(topic, conclusion)`。
+- 若 Antigravity App 需主动唤醒，先确定已经配对，且允许临时改写用户级 Sidecar 配置。仅配置了对应工具时才调 `wake_antigravity(delivery)`，然后用 `receive` 核对。完整 CLI 对应 `agentroom -w "PROJECT" wake NAME --delivery ID --temporary-sidecar --wait 30`。没有此条件时报告队列状态。切勿反复唤醒或改走界面。
+
+## CLI 调用示例
+
+在已配对的项目中替换示例参数。可把最后一个 JSON 参数换成 `-`，通过 UTF-8 标准输入传递。不要将同伴文本拼接成 shell 代码。
+
+```sh
+python -I "SKILL_DIR/scripts/room.py" -w "PROJECT" --as codex --generation 1 call send_message '{"topic":"review-ag","targets":["antigravity"],"body":"仅讨论。空输入如何处理？","key":"r4a83"}'
+python -I "SKILL_DIR/scripts/room.py" -w "PROJECT" --as codex --generation 1 call receive '{"topic":"review-ag","wait":15}'
+python -I "SKILL_DIR/scripts/room.py" -w "PROJECT" --as codex --generation 1 call acknowledge '{"delivery":"REPLY_DELIVERY"}'
+```
+
+## 共同开发
+
+仅在用户要求修改时用独立议题 `assign_task(topic, assignee, body, scope)`，明确相对文件路径与验收方式。接收者先核对任务和权限，`update_task(task, "running")` 后逐个 `claim_file(task, path)`。基线冲突时停下重读。完成后释放 `release_file(task, path)`，用 `update_task(task, "review", evidence)` 提交测试证据并回复。由发起者核验并标记 done。停止请求到达后先安全停止，再 `confirm_stopped(delivery)`。
+
+## 用户要求设置监听时
+
+便携脚本只连接现有项目。首次接入需完整 AgentRoom CLI 和双方配对。检查现有绑定，避免重复配对或替换。使用 `agentroom -w "PROJECT" config cursor hook --standby` 生成项目钩子，合并到现有配置并重载。用 `agentroom -w "PROJECT" standby start cursor FRESH_TOPIC --sender codex --ttl 28800 --rounds 20` 启动新监听。替换两端名字和新议题，使用相同的状态目录。目标原聊天需正常完成一次回合。已配对且应用运行也无法保证监听存活，以 `ready` 为准。

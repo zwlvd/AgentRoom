@@ -36,15 +36,22 @@ def wake(agent, delivery, wait=30, temporary_sidecar=False):
             outcome = native.dispatch(agent, delivery, "native")
         elif client == "cursor":
             from .listener import active
+            from .standby import current as subscription
 
             with agent.tx(False) as db:
                 listening = active(db, agent.name, agent.version)
+                sub = subscription(db, agent.name, agent.version)
             outcome = {
                 "status": "waiting_for_listener" if listening else "waiting_for_client",
                 "reason": "A one-shot listener was observed. Waiting for a paired reply."
                 if listening
                 else "No verified idle API for this local chat. Awaiting its bound hook or MCP receive.",
             }
+            if sub and sub["topic"] == current["topic"]:
+                outcome = {
+                    "status": "waiting_for_standby",
+                    "reason": "Waiting for the paired stop hook and matching answer.",
+                }
             agent.store.record(agent.binding, "background", "wake", outcome["status"])
         else:
             outcome = {"status": "waiting_for_client", "reason": "Awaiting a running worker or MCP receive."}

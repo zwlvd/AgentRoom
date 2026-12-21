@@ -46,3 +46,19 @@ CREATE TABLE IF NOT EXISTS stop_windows (
     agent TEXT PRIMARY KEY REFERENCES agents, generation INTEGER NOT NULL,
     expires REAL NOT NULL, seconds INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS cursor_standby (
+    topic TEXT PRIMARY KEY REFERENCES discussions, target TEXT NOT NULL REFERENCES agents,
+    generation INTEGER NOT NULL, sender TEXT NOT NULL REFERENCES agents, source_version INTEGER NOT NULL,
+    expires REAL NOT NULL, budget INTEGER NOT NULL, idle_since REAL
+);
+CREATE TABLE IF NOT EXISTS cursor_holds (
+    topic TEXT PRIMARY KEY REFERENCES cursor_standby, window_seconds INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS cursor_waiters (
+    token TEXT PRIMARY KEY, topic TEXT NOT NULL REFERENCES cursor_standby, heartbeat REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS waiters_by_topic ON cursor_waiters(topic, heartbeat);
+CREATE TABLE IF NOT EXISTS cursor_signals (
+    delivery TEXT PRIMARY KEY REFERENCES deliveries, topic TEXT NOT NULL REFERENCES cursor_standby,
+    signaled REAL NOT NULL, idle_since REAL NOT NULL
+);

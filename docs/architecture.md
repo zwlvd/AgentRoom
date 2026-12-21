@@ -32,9 +32,11 @@ flowchart LR
 | `mcp.py`、`launch.py` | 固定身份的换行 JSON-RPC 服务、工具白名单和参数检查 |
 | `native.py`、`pairing.py` | 项目钩子、短语配对、投递预留、原生命令和回调 |
 | `background.py`、`listener.py` | 无界面投递状态查询、限时等待与 Cursor 结束钩子 |
+| `standby.py` | 绑定原聊天的多轮监听、时限、轮数、心跳与单次通知 |
 | `antigravity.py`、`sidecar.py` | App 项目与会话核对、官方 agentapi、临时注册及清理 |
 | `workers.py` | 有期限的本地模型参与者和隔离演示 |
-| `agentroom-collab/` | 可选 Codex 技能和纯 JavaScript 窗口校验函数 |
+| `skill.py`、`agentroom-collab/` | 共用协作技能和打包入口。脚本从已配对项目读取状态，复用 MCP 核心方法 |
+| `desktop/guard.js` | 单独的桌面窗口校验函数，独立于协作技能 |
 | `cli.py` | 本机操作者命令、配置生成和等待策略 |
 
 ## 投递语义
@@ -51,6 +53,33 @@ flowchart LR
 - 各工作区共用同一状态目录时，文件锁串行保护注册阶段。更新前比对原配置字节，用同目录临时文件替换。清理时只移除本次注册，尽量保留其他改动。应用不持有 AgentRoom 文件锁，仍应避免并行手动写入。临时清单带到期时间，启动过期的清单不会投递。
 - Cursor 依赖原会话主动调用 MCP 或触发钩子。已配置 `--follow` 的正常 stop 可以消费一次性 arm 预约，短暂等待消息。监听不占用写事务，开始和结束均写入事件。只有匹配工作区、会话和版本的钩子才可返回 followup_message。监听进程存在、会话启动、收到回答分别核验。
 - MCP 的 `wake_antigravity` 默认不提供。显式授权固定一个收件方，工具输入只有 delivery。它验证消息归属、双方版本和讨论类型。任务、其他目标和代发请求会被拒绝。客户端要用 receive 等待实际回答。
+
+## Cursor 的回合间监听
+
+`standby start` 在单个工作区创建专用议题，固定发送者、Cursor 绑定和双方版本。每次原聊天停止生成后，宿主调用 stop。项目钩子核验路径、聊天 UUID、绑定版本与完成状态。接下来仅保留本机钩子进程等待 SQLite 消息。在实测客户端中，此时原生聊天记录已经有成功的 turn_ended，下一条回答仍通过同一个原生聊天生成。
+
+```mermaid
+sequenceDiagram
+    participant C as Codex
+    participant R as AgentRoom
+    participant H as Cursor stop 钩子
+    participant X as 原聊天
+    X->>H: 正常回合结束
+    H->>R: 登记监听和心跳
+    loop 到达上限或关闭议题为止
+        C->>R: standby_status 返回 ready 后发送
+        H->>R: 按议题确认唯一投递
+        H->>X: followup_message
+        X->>R: beforeSubmitPrompt 和 afterAgentResponse
+        R->>C: receive 返回对应编号的回答
+        X->>H: 新回合结束
+        H->>R: 重新监听
+    end
+```
+
+每次 stop 都是一次独立的有时限调用。没有额外的常驻网络服务。心跳间隔约 2 秒，超过 8 秒未更新的监听者不计为在线。等待时短暂读取本机 SQLite，在事务外休眠。每份投递仅有一条 cursor_signals 记录，普通收件、桌面预留和其他议题的 stop 不能抢走它。通知与原生回复分别核查。发件方可复用幂等 key 查询同一题。
+
+停止生成、结束监听和退出客户端是三种不同状态。客户端关闭或钩子超时后，外部 CLI 无法独立重建原会话的回调。只有再次完成一次原生回合，才会产生新的 stop 机会。不得将空闲时保留着钩子的测试描述为进程全部退出后的冷启动。
 
 ## 任务与编辑
 
