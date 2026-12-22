@@ -23,9 +23,19 @@ def parser():
     sub.add_parser("events", help="Show recent transport metadata without prompts or responses")
     sub.add_parser("skill-path", help="Locate the bundled AgentRoom skill source")
     skill = sub.add_parser("skill-install", help="Install the portable agentroom-collab skill or export it")
+    skill.add_argument("--upgrade", action="store_true", help="Keep a backup outside the skills directory")
     dest = skill.add_mutually_exclusive_group()
     dest.add_argument("--root", type=Path, help="Parent skills directory (default ~/.agents/skills)")
     dest.add_argument("--zip", type=Path, help="Create a standalone skill archive instead of installing")
+    ask = sub.add_parser("ask-codex", help="Ask a paired Codex thread and return its matching answer")
+    ask.add_argument("name", help="Your paired sender name")
+    ask.add_argument("target", help="Paired Codex name")
+    ask.add_argument("topic")
+    ask.add_argument("body")
+    ask.add_argument("--key", required=True)
+    ask.add_argument("--generation", type=int)
+    ask.add_argument("--target-generation", type=int)
+    ask.add_argument("--wait", type=int, default=45)
     pair = sub.add_parser("pair", help="Generate a workspace hook and 10-minute pairing phrase")
     pair.add_argument("name")
     pair.add_argument("--client", choices=("cursor", "antigravity"), required=True)
@@ -110,6 +120,9 @@ def parser():
             )
         if action == "config":
             c.add_argument(
+                "--allow-codex", metavar="TARGET", help="Allow questions to one paired Codex thread"
+            )
+            c.add_argument(
                 "--standby", action="store_true", help="Allow bounded multi-round waits in a Cursor stop hook"
             )
             c.add_argument("kind", choices=["mcp", "hook", "toml", "listener"])
@@ -117,6 +130,10 @@ def parser():
                 "--allow-sidecar",
                 metavar="TARGET",
                 help="Opt in to the MCP wake tool for one paired Antigravity App chat",
+            )
+        if action in ("mcp", "hook"):
+            c.add_argument(
+                "--codex", nargs=2, metavar=("TARGET", "GENERATION"), help="Pin a Codex question target"
             )
         if action == "mcp":
             c.add_argument(
@@ -188,7 +205,7 @@ def run(a):
     if a.cmd == "skill-install":
         from .skill import package
 
-        return package(a.root, a.zip)
+        return package(a.root, a.zip, upgrade=a.upgrade)
     if a.cmd == "doctor":
         return doctor()
     if a.cmd == "demo":
@@ -207,6 +224,10 @@ def run(a):
     if a.cmd == "bind":
         return store.bind(a.name, a.client, a.session, a.instance, a.replace)
     agent = store.agent(a.name, getattr(a, "generation", None))
+    if a.cmd == "ask-codex":
+        from .codex import ask
+
+        return ask(agent, store.agent(a.target, a.target_generation), a.topic, a.body, a.key, a.wait)
     if a.cmd == "standby":
         from . import standby
 
@@ -235,11 +256,18 @@ def run(a):
         return wake(agent, a.delivery, a.wait, a.temporary_sidecar)
     if a.cmd == "mcp":
         target = store.agent(a.sidecar[0], int(a.sidecar[1])) if a.sidecar else None
-        mcp.serve(agent, target)
+        codex = store.agent(a.codex[0], int(a.codex[1])) if a.codex else None
+        mcp.serve(agent, target, codex)
         return None
     if a.cmd == "hook":
-        return native.hook(agent, json.load(sys.stdin.buffer), a.follow)
+        return native.hook(agent, json.load(sys.stdin.buffer), a.follow, a.codex)
     if a.cmd == "config":
+        require(
+            not a.allow_codex
+            or a.kind in ("mcp", "toml")
+            or (a.kind == "hook" and agent.binding["client"] == "antigravity"),
+            "Codex questions require MCP or the Antigravity hook",
+        )
         if a.standby:
             require(
                 a.kind == "hook" and agent.binding["client"] == "cursor" and not a.allow_sidecar,
@@ -253,14 +281,16 @@ def run(a):
                 [*native.command(store), "listen", agent.name, "--generation", str(agent.version)]
             )
         if a.kind == "toml":
-            server = native.config(agent, "mcp", allow_sidecar=a.allow_sidecar)["mcpServers"]["agentroom"]
+            server = native.config(agent, "mcp", allow_sidecar=a.allow_sidecar, allow_codex=a.allow_codex)[
+                "mcpServers"
+            ]["agentroom"]
             return (
                 "[mcp_servers.agentroom]\ncommand = "
                 + json.dumps(server["command"], ensure_ascii=False)
                 + "\nargs = "
                 + json.dumps(server["args"], ensure_ascii=False)
             )
-        return native.config(agent, a.kind, a.follow, a.allow_sidecar)
+        return native.config(agent, a.kind, a.follow, a.allow_sidecar, allow_codex=a.allow_codex)
     if a.cmd == "call":
         return mcp.call(agent, a.tool, json.loads(a.args) if a.args != "-" else json.load(sys.stdin.buffer))
     if a.cmd == "send":

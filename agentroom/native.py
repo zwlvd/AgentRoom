@@ -102,6 +102,34 @@ def unreserve(agent, delivery):
 
 def executable(name):
     path = shutil.which(name)
+    if name == "codex" and os.name == "nt" and (not path or Path(path).suffix.lower() != ".exe"):
+        # A peer application may not inherit the desktop client's private PATH.
+        ps = (
+            Path(os.environ.get("SystemRoot", r"C:\Windows"))
+            / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        )
+        try:
+            result = subprocess.run(
+                [
+                    str(ps),
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    "(Get-AppxPackage -Name OpenAI.Codex).InstallLocation",
+                ],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            folder = Path(result.stdout.strip())
+            candidate = folder / "app/resources/codex.exe"
+            if not result.returncode and folder.is_absolute() and candidate.is_file():
+                path = str(candidate)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
     require(path is not None, f"{name} not installed in this runtime")
     require(Path(path).suffix.lower() not in (".cmd", ".bat"), "A native executable is required")
     return path
@@ -119,6 +147,7 @@ def invoke(argv, root):
             encoding="utf-8",
             errors="replace",
             stdin=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except (OSError, subprocess.TimeoutExpired):
         return "unknown"
@@ -290,7 +319,7 @@ def _accept(agent, delivery):
         )
 
 
-def hook(agent, data, follow=False):
+def hook(agent, data, follow=False, codex_target=None):
     """Ignore other chats, child tasks, incomplete outputs and non-protocol content."""
     b = agent.binding
     cursor = b["client"] == "cursor"
@@ -316,6 +345,16 @@ def hook(agent, data, follow=False):
         match = WAKE.match(data.get("prompt" if cursor else "lastUserInput") or "")
         if match:
             _accept(agent, match[1])
+        elif (
+            event == "PreInvocation"
+            and b["client"] == "antigravity"
+            and codex_target
+            and data.get("invocationNum") == 0
+            and not data.get("continuationActive")
+        ):
+            from .codex import from_antigravity
+
+            return from_antigravity(agent, codex_target, data.get("lastUserInput") or "")
         return {}
     if cursor and event == "afterAgentResponse":
         answer = data.get("text", "")
@@ -376,8 +415,19 @@ def command(store):
     ]
 
 
-def config(agent, kind, follow=False, allow_sidecar=None, *, standby=False):
+def config(agent, kind, follow=False, allow_sidecar=None, *, standby=False, allow_codex=None):
     args = [*command(agent.store), kind, agent.name, "--generation", str(agent.version)]
+    if allow_codex:
+        require(
+            kind == "mcp" or (kind == "hook" and agent.binding["client"] == "antigravity"),
+            "Codex questions require MCP or the Antigravity hook",
+        )
+        target = agent.store.agent(allow_codex)
+        require(
+            target.name != agent.name and target.binding["client"] == "codex",
+            "A separate Codex target is required",
+        )
+        args.extend(["--codex", target.name, str(target.version)])
     if kind == "mcp":
         if allow_sidecar:
             target = agent.store.agent(allow_sidecar)
@@ -394,6 +444,8 @@ def config(agent, kind, follow=False, allow_sidecar=None, *, standby=False):
     if follow:
         args.append("--follow")
     settings = hook_config(agent.binding["client"], args, follow)
+    if allow_codex:
+        settings["agentroom"]["PreInvocation"][0]["timeout"] = 95
     if standby:
         require(agent.binding["client"] == "cursor" and follow, "Standby requires a Cursor follow hook")
         settings["hooks"]["stop"][0].update(timeout=86415, loop_limit=100)

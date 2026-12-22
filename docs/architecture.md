@@ -34,10 +34,19 @@ flowchart LR
 | `background.py`、`listener.py` | 无界面投递状态查询、限时等待与 Cursor 结束钩子 |
 | `standby.py` | 绑定原聊天的多轮监听、时限、轮数、心跳与单次通知 |
 | `antigravity.py`、`sidecar.py` | App 项目与会话核对、官方 agentapi、临时注册及清理 |
+| `codex.py`、`codex_observer.py` | Codex App Server、按投递号限时回收原生回答、Antigravity 明确提问入口 |
 | `workers.py` | 有期限的本地模型参与者和隔离演示 |
 | `skill.py`、`agentroom-collab/` | 共用协作技能和打包入口。脚本从已配对项目读取状态，复用 MCP 核心方法 |
 | `desktop/guard.js` | 单独的桌面窗口校验函数，独立于协作技能 |
 | `cli.py` | 本机操作者命令、配置生成和等待策略 |
+
+### 双向讨论
+
+两端分别持有自己的 MCP 身份。配置显式开放目标后，`ask_codex` 和 `ask_antigravity` 先核对同一工作区内的两端绑定版本。请求通过发件人、绑定代次和 key 去重。一次只领取目标回答对应的 delivery，通过原请求序号关联回复，保留相反方向的问题。不同收件人可同时工作，同一原生聊天仍受宿主回合和已有投递的限制。
+
+对于 Codex，`codex queue --thread ... --resume` 是唯一写入原生问题的步骤。官方 CLI 在恢复失败时也可能成功退出。观察程序使用独立的有限期进程，通过 App Server 的 `thread/read` 核对线程，用 `thread/turns/list` 检查最近六个回合。队列出现警告、没有匹配回合且没有在途回合时才调用 `thread/resume`。恢复操作不提交第二个问题。只采纳包含完整原始请求、投递编号匹配并已完成的最终回答。中间输出、未匹配的文本和其他线程的回答不入库。进程不代批工具调用。
+
+每份投递的回执进程有独立租期。观察窗口结束或宿主退出后可通过同一 key 再检查。原生聊天插入其他回合过多、宿主无法恢复、模型未按编号回复或模型权限受限时，可能需要人工核对。参见 [Codex CLI](https://learn.chatgpt.com/docs/developer-commands?surface=cli#cli-codex-queue) 和 [App Server](https://developers.openai.com/codex/app-server/)。
 
 ## 投递语义
 

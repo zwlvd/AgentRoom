@@ -5,11 +5,22 @@ import zipfile
 from pathlib import Path
 
 from . import __version__
-from .store import require
+from .store import require, uid
 
 NAME = "agentroom-collab"
 ASSETS = ("SKILL.md", "agents/openai.yaml", "references/team.md", "scripts/room.py")
-MODULES = ("__init__", "background", "listener", "mcp", "native", "room", "standby", "store")
+MODULES = (
+    "__init__",
+    "background",
+    "codex",
+    "codex_observer",
+    "listener",
+    "mcp",
+    "native",
+    "room",
+    "standby",
+    "store",
+)
 
 
 def _text(path):
@@ -25,11 +36,12 @@ def files():
     return payload
 
 
-def package(root=None, archive=None):
+def package(root=None, archive=None, *, upgrade=False):
     """Do not overwrite a modified skill, or include project settings, databases or bytecode."""
     payload = files()
     info = {"name": NAME, "version": __version__}
     if archive is not None:
+        require(not upgrade, "Choose either --upgrade or --zip")
         archive = Path(archive).expanduser().absolute()
         archive.parent.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(archive, "x") as output:
@@ -43,12 +55,15 @@ def package(root=None, archive=None):
     dest = parent / NAME
     info["path"] = str(dest)
     require(not dest.is_symlink(), f"Skill destination is a symbolic link: {dest}")
+    backup = None
     if dest.exists():
+        if all((dest / name).is_file() and _text(dest / name) == data for name, data in payload.items()):
+            return {**info, "status": "unchanged"}
         require(
-            all((dest / name).is_file() and _text(dest / name) == data for name, data in payload.items()),
-            f"Different skill exists at {dest}. Back it up or choose another --root.",
+            upgrade and dest.is_dir() and dest.resolve() == dest and (dest / "SKILL.md").is_file(),
+            f"Different skill exists at {dest}. Use --upgrade to back it up or choose another --root.",
         )
-        return {**info, "status": "unchanged"}
+        backup = parent.parent / f".{NAME}-backup-{uid()}"
     parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=parent) as tmp:
         stage = Path(tmp) / NAME
@@ -56,5 +71,14 @@ def package(root=None, archive=None):
             file = stage / name
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_bytes(data)
-        stage.rename(dest)
+        if backup:
+            dest.rename(backup)
+        try:
+            stage.rename(dest)
+        except OSError:
+            if backup and not dest.exists():
+                backup.rename(dest)
+            raise
+    if backup:
+        return {**info, "status": "upgraded", "backup": str(backup)}
     return {**info, "status": "installed"}

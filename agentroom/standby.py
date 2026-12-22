@@ -127,7 +127,7 @@ def status(agent, topic):
 
 def ask(agent, topic, body, key, wait):
     """One idempotent call. Never take another reply from the sender's inbox."""
-    from .background import wake
+    from .background import claim_answer, wake
 
     identifier(key)
     require(type(wait) in (int, float) and 0 <= wait <= 60, "wait must be 0..60 seconds")
@@ -162,23 +162,7 @@ def ask(agent, topic, body, key, wait):
         time.sleep(min(0.3, max(0, deadline - time.monotonic())))
     target = agent.store.agent(b["target"], b["generation"])
     info = wake(target, result["deliveries"][0]["id"], max(0, int(deadline - time.monotonic())))
-    if info["confirmed"]:
-        with agent.tx() as db:
-            d = one(
-                db,
-                """SELECT d.id FROM deliveries d JOIN messages m ON m.seq=d.seq WHERE d.seq=?
-                  AND d.target=? AND d.generation=? AND m.parent=? AND m.kind='reply'""",
-                info["answer_seq"],
-                agent.name,
-                agent.version,
-                result["seq"],
-            )
-            db.execute(
-                """UPDATE deliveries SET state='received',accepted=? WHERE id=? AND state='queued'""",
-                (time.time(), d["id"]),
-            )
-            info["reply_delivery"] = d["id"]
-    return info
+    return claim_answer(agent, result["seq"], info)
 
 
 def current(db, target, generation):

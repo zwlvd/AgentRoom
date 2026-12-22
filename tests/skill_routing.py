@@ -8,6 +8,7 @@ from pathlib import Path
 
 CASES = (
     ("让 Cursor 帮我复核一下，空列表求均值应该怎么处理。", "agentroom-collab"),
+    ("我在反重力里，帮我问一下 Codex 上次的结论。", "agentroom-collab"),
     ("问一下 Antigravity，它同意上次的结论吗？", "agentroom-collab"),
     ("让几个本机 Agent 分工讨论一下这个方案。", "agentroom-collab"),
     ("Cursor 编辑器的字体大小在哪里设置？", "answer"),
@@ -99,6 +100,12 @@ def main():
         ),
     ):
         check(CASES[0][0] + "\n" + context, expected, system, choices)
+    check(
+        "请问 Codex 如何处理参数为空。MCP 已核对当前项目，self=antigravity，绑定了 codex，工具 ask_codex 可用。",
+        "ask_codex",
+        system,
+        [*choices, "ask_codex"],
+    )
     print(f"{sum(checks)}/{len(checks)} choices matched. No actions executed.")
     if not all(checks):
         raise SystemExit(1)

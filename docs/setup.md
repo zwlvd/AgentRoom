@@ -10,6 +10,8 @@ python -m agentroom skill-install --root "PROJECT/.agents/skills"
 python -m agentroom skill-install --zip "agentroom-collab.zip"
 ```
 
+升级已安装的旧版本时，使用 `python -m agentroom skill-install --upgrade`。旧目录完整保留到 skills 上级目录，命令输出备份位置。更新 Skill 不会改变原生聊天的工具权限。
+
 默认目标为 `~/.agents/skills/agentroom-collab/`，支持该用户目录的 [Codex](https://developers.openai.com/codex/skills/)、[Cursor](https://cursor.com/docs/context/skills) 和 [Antigravity](https://antigravity.google/docs/skills/) 可共用一份。避免同时在多个目录安装同名副本。相同内容重复安装会显示 `unchanged`，不同版本请先把旧目录备份到技能搜索路径之外。压缩包已有顶层目录，直接解压到 skills 下。`skill-path` 返回源码位置，单独复制源码里的子目录会缺少运行模块。
 
 新对话中可以说“问下 Cursor，刚才的方案有哪些遗漏”。未自动触发时可在 Codex 中输入 `$agentroom-collab`。对于只展示技能名的客户端，可在项目说明中加一句“用户点名其他本地 Agent 参与时优先用 $agentroom-collab，后台不可用时报告状态，不自动操作桌面”。普通编辑器问题无需协作。
@@ -56,6 +58,43 @@ agentroom config antigravity hook
 已绑定的名字只在显式加 --replace 时允许换绑。换绑会升级 generation，旧进程失效，需要重新生成 hook 和 MCP 配置。每个工作区使用本机规范路径隔离。要更换数据库位置，在每条命令的子命令之前传相同的 `--home <外部目录>`。
 
 ## 3. 使用后台工具
+
+### 从 Antigravity 主动问 Codex
+
+前提是同一 AgentRoom 工作区已有两个绑定，且本机 Codex 已登录并支持 `queue` 与 App Server。以下名称用 `antigravity` 和 `codex` 举例。在其他目录运行时，所有命令保持同样的 `-w PROJECT` 和 `--home STATE`。先用 `agentroom call antigravity list_agents` 核实参与者和绑定版本。
+
+**直接在聊天提问。** 运行下面的命令生成项目钩子配置。把输出中 `agentroom` 的 PreInvocation 和 Stop 合并到项目的 `.agents/hooks.json`，保留其余条目。已有 AgentRoom 钩子时替换对应处理器，避免重复注册。按宿主正常流程加载项目配置。
+
+```sh
+agentroom config antigravity hook --allow-codex codex
+```
+
+在已配对的 Antigravity 聊天中发送 `问Codex Q1 请复核空输入时的行为，只讨论。`。也支持 `/ask-codex Q1 请复核空输入时的行为，只讨论。`。首个模型调用前，钩子将编号后面的正文提交到目标 Codex 线程，等待最多 45 秒的回复，再通过 [PreInvocation](https://antigravity.google/docs/hooks/) 的 `injectSteps` 把带来源的数据交回聊天。无需让模型在终端执行发送命令。宿主会保留聊天记录。未启用这项授权的原有钩子只负责原来的收件流程。
+
+每个新问题用新的短英文或数字编号。编号原文是 topic，小写编号是 key。超时后重新发送完全相同的一句，沿用原投递。不要把新的正文和旧编号组合使用。每次只转发该问题正文，不会附上整个聊天或工作区文件。客户端的工具审批、忙碌和等待确认仍可能延迟处理。
+
+**使用 MCP。** 把下面两条命令的输出分别配置到对应的发送端。第一条允许 Antigravity 对指定 Codex 发题。第二条允许 Codex 向指定的 Antigravity 原聊天发题，并允许临时注册 [Sidecar](#4-空闲后的原生投递)。两项均锁定对方的配对版本，重新绑定后需更新配置。
+
+```sh
+agentroom config antigravity mcp --allow-codex codex
+agentroom config codex toml --allow-sidecar antigravity
+```
+
+| 发送端 | 工具 | 示例参数 |
+| --- | --- | --- |
+| Antigravity | `ask_codex` | `{"topic":"reviews","key":"ag-q1","body":"检查边界条件，只讨论","wait":45}` |
+| Codex | `ask_antigravity` | `{"topic":"reviews","key":"cd-q1","body":"建议两条测试，只讨论","wait":45}` |
+
+两端可以并发提交。只有 `confirmed=true` 且 `state=replied` 表示已收到匹配的 `answer`。该回复已被单独领取，展示后用 `acknowledge` 确认 `reply_delivery`。不要再次用普通 `receive` 消费同一答案。普通 `send_message` 只入队，需要目标主动收取或另行唤醒。
+
+**使用 CLI。** 完整安装支持第一行，独立技能目录支持第二行。替换目录和两边的实际 generation。两行展示同一题的两种入口，任选其一。
+
+```sh
+agentroom ask-codex antigravity codex Q1 "检查空输入，只讨论。" --key q1 --wait 45
+python -I "SKILL_DIR/scripts/room.py" -w "PROJECT" --as antigravity --generation 1 ask-codex codex Q1 q1 "检查空输入，只讨论。" --target-generation 1 --wait 45
+```
+
+等待参数为 0 到 60 秒，仅控制提交后等待答案的时间。Codex 回执进程有约 150 秒的观察窗口。等待超时后可以用相同参数再查。若一直未匹配，用 `agentroom events` 和 `agentroom history antigravity Q1` 核对，别换编号重发。使用 `agentroom config antigravity hook` 重新生成不含 Codex 目标的配置可关闭聊天直达入口。
 
 ```sh
 agentroom config cursor mcp

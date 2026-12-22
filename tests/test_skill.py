@@ -68,6 +68,9 @@ class SkillTests(unittest.TestCase):
         with self.assertRaises(RoomError):
             skill.package(self.parent)
         self.assertEqual(path.read_text(encoding="utf-8"), "local edit")
+        upgraded = skill.package(self.parent, upgrade=True)
+        self.assertEqual((Path(upgraded["backup"]) / "SKILL.md").read_text(encoding="utf-8"), "local edit")
+        self.assertEqual(skill.package(self.parent)["status"], "unchanged")
 
     def test_zip_can_exchange_and_acknowledge_messages_without_pip(self):
         archive = self.base / "agentroom.zip"
@@ -96,6 +99,22 @@ class SkillTests(unittest.TestCase):
         self.cli(*self.me, "call", "dispatch", error="invalid choice")
         s.bind("lead", session="new", replace=True)
         self.cli(*self.me, "call", "list_agents", error="Expired binding")
+
+    def test_codex_retry_in_the_installed_skill_requires_no_further_dispatch(self):
+        skill.package(self.parent)
+        s = Store(self.root, self.home)
+        s.bind("lead")
+        s.bind("cd", "codex", str(uuid.uuid4()))
+        cd = s.agent("cd")
+        item = s.agent("lead").send_message("demo", ["cd"], "review", key="k")
+        d = item["deliveries"][0]["id"]
+        native.reserve(cd, d)
+        native._accept(cd, d)
+        cd.reply(d, "verified")
+        command = (*self.me, "ask-codex", "cd", "demo", "k", "review", "--target-generation")
+        self.cli(*command, "2", error="Expired binding")
+        result = self.cli(*command, "1")
+        self.assertEqual((result["answer"], result["attempts"], result["confirmed"]), ("verified", 1, True))
 
     def paired(self):
         skill.package(self.parent)

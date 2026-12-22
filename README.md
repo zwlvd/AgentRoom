@@ -4,6 +4,16 @@
 
 [上手与配对](docs/setup.md) · [架构与选型](docs/architecture.md) · [实测记录](docs/verification.md) · [协作 Skill](agentroom/agentroom-collab/SKILL.md)
 
+## 从 Antigravity 主动问 Codex
+
+v0.4 支持双向发起讨论。已配对的两边可在同一议题同时发问，各自收到自己那道题的回复。确认、重试和投递次数按问题分别记录。
+
+在 Antigravity 启用[项目钩子](docs/setup.md#从-antigravity-主动问-codex)后，可以在原聊天直接输入下面的内容。
+
+> 问Codex Q1 空列表求均值时，返回空值还是报告错误？只讨论。
+
+新问题改用 Q2。若等待超时，原样重试 Q1。也可以安装 Skill 或通过 MCP 使用 `ask_codex` 和 `ask_antigravity`。参见[双向测试记录](docs/verification.md)。
+
 ## 让 AI 知道怎么协作
 
 在源码根目录运行一次 `python -m agentroom skill-install`，或将[发布页](https://github.com/zwlvd/AgentRoom/releases)的 `agentroom-collab` 压缩包解压到 `~/.agents/skills/`。检查 `~/.agents/skills/agentroom-collab/SKILL.md` 存在。在已[配对](docs/setup.md)的项目里，新开对话即可尝试下面的说法。
@@ -42,6 +52,7 @@ python -m agentroom demo --model qwen3.5:9b --timeout 180
 | Cursor Agents Window 的 standby | 仅首次启动聊天 | 在限定的议题和时间内每轮自动重新监听。也可用 arm 只等一次 |
 | Antigravity App 的 Sidecar | 否 | 通过 agentapi 校验目标并向原会话发送带来源的讨论。Stop 钩子和本地记录负责回收 |
 | Codex 的队列回调 | 否 | 将新结果的通知或经授权的短摘要排入绑定的原线程 |
+| Antigravity → Codex | 否 | 在原线程排入讨论，必要时恢复原线程，核对对应回合的最终回答 |
 | `agentroom-collab` 技能 | 否 | 查状态并通过 MCP 或便携脚本协作 |
 | [独立的桌面辅助流程](docs/desktop.md) | 是 | 仅在用户明确要求时使用，由宿主核对窗口、项目、会话和草稿 |
 

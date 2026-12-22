@@ -36,6 +36,13 @@ def run():
     ask.add_argument("key")
     ask.add_argument("body")
     ask.add_argument("--wait", type=float, default=45)
+    codex = cmds.add_parser("ask-codex", help="Ask a paired Codex thread via the local Codex CLI")
+    codex.add_argument("target")
+    codex.add_argument("topic")
+    codex.add_argument("key")
+    codex.add_argument("body")
+    codex.add_argument("--target-generation", type=int, required=True)
+    codex.add_argument("--wait", type=int, default=45)
     call = cmds.add_parser("call", help="Run a core MCP method with JSON arguments")
     call.add_argument("method", choices=mcp.TOOLS)
     call.add_argument("arguments", nargs="?", default="{}", help="JSON object or - for UTF-8 stdin")
@@ -61,6 +68,11 @@ def run():
     agent = store.agent(a.sender, a.generation)
     if a.cmd == "ask":
         return agent.ask_cursor(a.topic, a.body, a.key, a.wait)
+    if a.cmd == "ask-codex":
+        from agentroom.codex import ask as question
+
+        require(a.generation is not None, "Pin your own --generation from status")
+        return question(agent, store.agent(a.target, a.target_generation), a.topic, a.body, a.key, a.wait)
     raw = sys.stdin.buffer.read().decode("utf-8-sig") if a.arguments == "-" else a.arguments
     return mcp.call(agent, a.method, json.loads(raw))
 
