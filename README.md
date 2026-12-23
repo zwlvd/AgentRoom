@@ -103,6 +103,7 @@ node tests/guard.cjs
 python -m pip install "mcp>=1.25,<2" build
 python -m tests.sdk_interop
 python -m build
+python -m tests.check_wheel dist
 ```
 
 Node.js 只用于校验桌面辅助逻辑。官方 MCP SDK 只参与独立互通测试。CI 在 Linux 和 Windows 上执行这些检查，不依赖个人聊天账号或模型服务。

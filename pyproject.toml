@@ -14,11 +14,11 @@ dependencies = []
 agentroom = "agentroom.cli:main"
 
 [tool.setuptools]
-packages = ["agentroom", "agentroom.desktop"]
+packages = ["agentroom", "agentroom.desktop", "agentroom.board"]
 [tool.setuptools.package-data]
 "agentroom.desktop" = ["guard.js"]
+"agentroom.board" = ["*.html", "*.css", "*.js"]
 agentroom = [
-    "board/*.html", "board/*.css", "board/*.js",
     "schema.sql", "agentroom-collab/SKILL.md",
     "agentroom-collab/agents/*.yaml", "agentroom-collab/references/*.md",
     "agentroom-collab/scripts/room.py",
