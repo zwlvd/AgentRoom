@@ -9,9 +9,10 @@ from . import __version__
 from .store import require, uid
 
 NAME = "agentroom-collab"
-ASSETS = ("SKILL.md", "agents/openai.yaml", "references/team.md", "scripts/room.py")
+ASSETS = ("SKILL.md", "agents/openai.yaml", "references/team.md", "references/dialogue.md", "scripts/room.py")
 MODULES = (
     "__init__",
+    "alerts",
     "antigravity",
     "app_chats",
     "background",

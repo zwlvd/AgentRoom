@@ -1,6 +1,6 @@
 """One project-scoped discussion API shared by MCP, CLI and the portable skill."""
 
-from . import app_chats, background, chats, dialogue, standby, topics
+from . import __version__, alerts, app_chats, background, chats, dialogue, standby, topics
 from .room import content
 from .store import identifier, one, require, uid
 
@@ -11,6 +11,29 @@ def _matches(grant, target):
         target.name,
         target.version,
     )
+
+
+def next_action(state, client):
+    """A recovery hint is never permission to change a host's configuration."""
+    if state in ("ready", "allowed"):
+        return "send"
+    if state == "mailbox":
+        return "receiver_must_collect"
+    if state in ("needs_sidecar", "needs_codex", "needs_chat", "wrong_sender"):
+        return "report_missing_permission"
+    if state in (
+        "waiting_for_listener",
+        "waiting_for_idle",
+        "busy",
+        "reserved",
+        "received",
+        "queued",
+        "signaled",
+    ):
+        return "wait_for_readiness"
+    if state in ("expired", "not_configured", "complete", "closed", "offline"):
+        return "check_standby" if client == "cursor" else "check_app_listener"
+    return "report_status"
 
 
 class Contact:
@@ -27,6 +50,14 @@ class Contact:
 
     def _routes(self, *, portable=False):
         info = self.agent.list_agents()
+        info["version"] = __version__
+        info["actions"] = ["send", "result", "discuss", "discussion", "report", "handoff", "updates"]
+        info["receipts"] = {
+            "policies": list(dialogue.POLICIES),
+            "native_wake": self.agent.binding["client"] == "codex",
+            "channel": "updates" if portable else "updates_or_mcp_logging",
+            "max_clarifications": dialogue.MAX_FOLLOWUPS,
+        }
         for peer in info["agents"]:
             name, client = peer["name"], peer["client"]
             peer["address"] = f"{name}:{peer['generation']}"
@@ -55,6 +86,7 @@ class Contact:
                         peer["new"] = peer["app"]["state"]
                     else:
                         peer["new"] = "allowed"
+            peer["next_action"] = {k: next_action(peer[k], client) for k in ("original", "new")}
         return info
 
     def _target(self, to, chat):
@@ -164,6 +196,10 @@ class Contact:
     def discussion(self, topic=None, key=None, wait=0, limit=10, before=None):
         """List topics, read a topic, or check your topic+key with wait=0..60. No resend. Only confirmed replies count. Pass next_before as before for older results."""
         return topics.read(self.agent, topic, key, wait, limit, before)
+
+    def updates(self, after=0, wait=0, ack=None, limit=20):
+        """New receipt pointers, no bodies. Check discussion(topic,key). ack=event token clears only that notice."""
+        return alerts.read(self.agent, after, wait, ack, limit)
 
     def _lookup(self, db, target, key):
         rows = db.execute(
@@ -296,10 +332,19 @@ def commands(sub, *, skill=False):
     handoff.add_argument("--preview", action="store_true")
     handoff.add_argument("--temporary-sidecar", action="store_true")
     handoff.add_argument("--wait", type=float, default=0)
+    updates = sub.add_parser("updates", help="Read receipt pointers or wait up to one hour")
+    if not skill:
+        updates.add_argument("sender", help="Your name:generation")
+    updates.add_argument("--after", type=int, default=0)
+    updates.add_argument("--limit", type=int, default=20)
+    updates.add_argument("--wait", type=float, default=0)
+    updates.add_argument("--ack")
 
 
 def command(store, args):
     sender = address(store, args.sender)
+    if args.cmd == "updates":
+        return alerts.read(sender, args.after, args.wait, args.ack, args.limit, max_wait=3600)
     if args.cmd == "report":
         return Contact(sender).report(args.delivery, args.kind, args.body)
     if args.cmd == "discussion":

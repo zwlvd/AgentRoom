@@ -20,7 +20,7 @@ def runtime():
 
 def run():
     runtime()
-    from agentroom import chats, contact, mcp
+    from agentroom import __version__, chats, contact, mcp
     from agentroom.room import peers
     from agentroom.store import Store, require
 
@@ -55,7 +55,7 @@ def run():
     )
     store = Store(a.workspace, a.home, access="ro" if read_only else "rw")
     if a.cmd == "status":
-        info = {"root": str(store.root), "workspace": store.workspace}
+        info = {"root": str(store.root), "workspace": store.workspace, "version": __version__}
         if not store.path.is_file():
             return {**info, "state": "not_configured", "agents": []}
         with store.tx(write=False) as db:
@@ -72,7 +72,7 @@ def run():
 
     require(a.sender, "Specify your own paired name with --as before the command")
     require(store.path.is_file(), "Project not configured. Check -w and --home with status")
-    if a.cmd in ("send", "result", "discuss", "discussion", "ack", "report", "handoff"):
+    if a.cmd in ("send", "result", "discuss", "discussion", "ack", "report", "handoff", "updates"):
         require(a.generation is None, "Use --as name:generation with this command")
         if a.cmd == "ack":
             return contact.address(store, a.sender).acknowledge(a.delivery)

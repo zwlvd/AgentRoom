@@ -248,7 +248,10 @@ class Agent:
 
     def reply(self, delivery, body):
         """Reply exactly once to a claimed delivery. Stopped requests only accept an archived late result."""
+        from . import alerts, dialogue
+
         content(body)
+        callback = None
         with self.tx() as db:
             d = one(
                 db,
@@ -286,10 +289,10 @@ class Agent:
                 ("late" if late else "replied", result["seq"], delivery),
             )
             if not late:
-                from . import dialogue
-
-                dialogue.record(db, delivery, body)
-            return result
+                turn = dialogue.record(db, delivery, body)
+                callback = alerts.record(db, turn)
+        alerts.publish(self.store, callback)
+        return result
 
     def get_history(self, topic, after=0, round=None, participant=None, seq=None, task=None, limit=100):
         """Read the shared timeline, including peer reviews. Reading history does not claim messages."""

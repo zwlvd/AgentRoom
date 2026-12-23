@@ -56,7 +56,17 @@ class ContactTests(unittest.TestCase):
         self.assertNotIn("--simple", config("--full"))
         self.assertEqual(
             set(mcp.methods(self.cu, simple=True)),
-            {"send", "result", "list_agents", "acknowledge", "discuss", "discussion", "handoff", "report"},
+            {
+                "send",
+                "result",
+                "list_agents",
+                "acknowledge",
+                "discuss",
+                "discussion",
+                "handoff",
+                "report",
+                "updates",
+            },
         )
         self.assertIn("assign_task", mcp.methods(self.cu))
         with self.assertRaises(RoomError):
@@ -80,6 +90,9 @@ class ContactTests(unittest.TestCase):
         rows = methods["list_agents"]()["agents"]
         ag = next(p for p in rows if p["name"] == "ag")
         self.assertEqual((ag["original"], ag["new"]), ("needs_sidecar", "not_configured"))
+        self.assertEqual(ag["next_action"]["original"], "report_missing_permission")
+        self.assertTrue(methods["list_agents"]()["receipts"]["native_wake"])
+        self.assertIn("receive", mcp.methods(self.mail, simple=True))
         self.assertNotIn(self.ag.binding["session"], json.dumps(rows))
         with self.assertRaises(RoomError):
             methods["send"]("ag", **self.args)

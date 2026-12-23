@@ -223,7 +223,7 @@ def run(a):
         return demo(a.model, a.timeout)
     if a.cmd == "status":
         return contact.status(Store(a.workspace, a.home, access="ro"), a.sender)
-    if a.cmd in ("ask", "result", "discuss", "discussion", "report", "handoff"):
+    if a.cmd in ("ask", "result", "discuss", "discussion", "report", "handoff", "updates"):
         return contact.command(Store(a.workspace, a.home, access="rw"), a)
     store = Store(a.workspace, a.home)
     if a.cmd == "events":

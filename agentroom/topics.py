@@ -4,7 +4,7 @@ import sqlite3
 import subprocess
 import time
 
-from . import background, chats, dialogue, native
+from . import alerts, background, chats, dialogue, native
 from .room import content
 from .store import ACTIVE, identifier, one, require, uid
 
@@ -21,6 +21,7 @@ def _tables(db):
     db.execute("""CREATE INDEX IF NOT EXISTS topic_history
         ON discussion_rounds(sender,generation,topic,id)""")
     dialogue.tables(db)
+    alerts.tables(db)
 
 
 def _title(topic):
@@ -90,6 +91,7 @@ def post(channel, topic, targets, body, key, wait, *, answer_to=None, kind="ask"
     require(len(set(names)) == len(names), "Duplicate target")
     peers = [channel._target(name, None) for name in names]
     jobs = []
+    callback = None
     with actor.tx() as db:
         _tables(db)
         for peer in peers:
@@ -129,8 +131,10 @@ def post(channel, topic, targets, body, key, wait, *, answer_to=None, kind="ask"
                 )
                 if job:
                     jobs.append(delivery)
+            callback = alerts.record(db, turn)
 
     # Only the creator can launch. No transport, sleep or subprocess runs under a database lock.
+    alerts.publish(actor.store, callback)
     for delivery in jobs:
         try:
             chats._launch(actor.store, "discussion-" + delivery)
@@ -140,6 +144,7 @@ def post(channel, topic, targets, body, key, wait, *, answer_to=None, kind="ask"
 
 
 def _failed(store, delivery, phase):
+    callback = None
     with store.tx() as db:
         if db.execute(
             "UPDATE discussion_peers SET dispatch='uncertain' WHERE delivery=? AND dispatch=?",
@@ -151,6 +156,10 @@ def _failed(store, delivery, phase):
                           WHERE id=? AND state='queued' AND attempts=0""",
                 (delivery,),
             )
+            callback = alerts.record(
+                db, one(db, "SELECT turn FROM discussion_peers WHERE delivery=?", delivery)["turn"]
+            )
+    alerts.publish(store, callback)
 
 
 def dispatch(store, delivery):
@@ -182,6 +191,10 @@ def dispatch(store, delivery):
         return
     with store.tx() as db:
         db.execute("UPDATE discussion_peers SET dispatch=? WHERE delivery=?", (result["attempt"], delivery))
+        callback = alerts.record(
+            db, one(db, "SELECT turn FROM discussion_peers WHERE delivery=?", delivery)["turn"]
+        )
+    alerts.publish(store, callback)
 
 
 # A sender sees all paths for its question. A recipient sees only its own accepted path.

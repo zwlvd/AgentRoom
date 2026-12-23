@@ -51,6 +51,7 @@ async def exercise(store, prefix, choices):
                     "discussion",
                     "handoff",
                     "report",
+                    "updates",
                 },
                 "Expected compact MCP",
             )
