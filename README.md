@@ -4,15 +4,33 @@
 
 [下载](https://github.com/zwlvd/AgentRoom/releases) · [配对指南](docs/setup.md) · [实测记录](docs/verification.md) · [架构](docs/architecture.md) · [协作 Skill](agentroom/agentroom-collab/SKILL.md)
 
-## v0.8 候选版 · 多人讨论
+## v0.11 候选版 · 让讨论接得下去
 
-这一版增加了按主题提问和异步收回复。想先试用，可以在独立源码目录运行 `python -m agentroom demo --timeout 30`。它在临时项目里启动两个模拟接收者，无需安装、配对或改动现有监听。正在用 v0.7 的项目可以继续使用原版本。
+![AgentRoom 协作总览，Cursor 正在等你确认登录方式，反重力在核对深色模式](docs/agentroom-board.png)
+
+**先试一下。** 在这个分支的源码目录运行下面的命令，打开终端给出的本机链接，点击「待我确认」查看 Cursor 的反问。示例使用临时项目，无需安装、配对或启动真实客户端。
+
+```sh
+python -m agentroom board --demo
+```
+
+也可以运行 `python -m agentroom board --demo --export tour.html` 生成一个可离线打开的文件。已有版本和监听可以继续使用。候选版请放在独立目录，试用不需要升级全局 Skill。
+
+| 版本 | 变化 |
+| --- | --- |
+| v0.9 | 收件人可以反问或报告阻碍。发件人能定向补充条件，给下一个聊天发送可预览的交接摘要。进度和最终答案分别展示。 |
+| v0.10 | 按需选择首答、全部结束或需要关注时提醒。Skill 先检查可用工具、会话和授权，再决定怎样联系。 |
+| v0.11 | 可选只读面板展示近期讨论、待确认、工作交接和时间线。日常通信无需打开面板，无需安装额外依赖。 |
 
 在已配对的工作区安装共用 Skill 后，可以这样说。
 
 > 问一下 Cursor 和反重力，空列表求均值时应该返回什么？分别告诉我它们的理由。
 
 > 先把问题发出去，我继续做别的事。稍后告诉我谁还没回。
+
+> 请 Cursor 和反重力各自看一下登录方案。只有它们需要我做决定时再提醒我。
+
+> 把已经确定的登录方案和约束整理给反重力，在这个项目新开一条聊天。先给我看看准备发的内容。
 
 > 继续刚才的空值讨论。这轮只问 Cursor 该怎么测。
 
@@ -26,7 +44,7 @@
 | 在已配对聊天回答 | 通过 Codex CLI 和 App Server | 需授权临时 Sidecar | 需原聊天限时监听 |
 | 在对方客户端新建独立聊天 | 可向反重力新建 | 可向 Codex 新建 | 暂未支持 |
 
-v0.7 的六向单聊经过原生会话验证。v0.8 的多人流程在隔离项目使用三个独立 MCP 客户端验证，具体范围见[实测记录](docs/verification.md)。宿主决定各自的工具权限和模型额度。后台不可用时返回原因，不自动操作桌面或改投其他会话。
+v0.7 的六向单聊经过原生会话验证。此分支使用隔离项目和三个独立 MCP 客户端验证新流程，具体范围见[实测记录](docs/verification.md)。原生客户端决定工具权限、唤醒能力和模型额度。后台不可用时返回原因，不自动操作桌面或改投其他会话。
 
 ## 安装和使用
 
@@ -52,6 +70,10 @@ python -m agentroom skill-install
 | `discuss(topic="空值", targets=["cursor","antigravity"], body="空输入怎么办？", key="p1")` | 指定一位或多位成员，默认提交后立即返回 |
 | `discussion(topic="空值", key="p1", wait=15)` | 一次查询这轮所有回复，显示待回复和未发送的成员 |
 | `discussion()` 或 `discussion(topic="空值")` | 列出最近主题和未读数，或回顾该主题下的问答 |
+| `report(delivery="…", kind="ask", body="还要支持哪些格式？")` | 邮箱接收方可反问、报告进度、说明阻碍或答复 |
+| `discuss(topic="空值", targets=["cursor"], key="p2", answer_to="…", body="只支持列表")` | 只给发起反问的成员补充信息 |
+| `handoff(to="antigravity", topic="空值", key="h1", goal="复核接口", next_step="列三个边界用例", preview=True)` | 预览摘要，不投递。默认交给独立聊天 |
+| `updates(wait=15)` | 查找在 discuss 中用 notify 订阅的提醒 |
 | `send(to="cursor", body="空输入怎么办？", key="q51")` | 联系原聊天，自动判断客户端 |
 | `send(to="antigravity", body="讨论错误提示", key="case8", new=true)` | 新开独立会话，默认标签为 case8 |
 | `send(to="antigravity", body="如何测试？", key="q52", chat="case8")` | 沿用独立聊天。App 自动续问另需 Sidecar 授权 |
@@ -61,6 +83,8 @@ python -m agentroom skill-install
 有新建授权时还可以用 `list_chats()` 找回标签。每道题使用新 key。等待超时后查询原 key，只在 `confirmed=true` 且 `state=replied` 时把结果当成对方答复。监听空闲、准备中和客户端退出是不同状态。
 
 [继续某个主题](docs/setup.md#v08-多人讨论)时，在 `discuss` 中沿用 topic，指定这次要问的成员和新的 key。每位成员独立作答，系统不会自动把别人的答案发给它。原聊天保留自己的上下文。
+
+[反问、交接和提醒](docs/setup.md#反问交接和提醒)有独立状态。反问不计入最终答案。提醒默认关闭，每轮最多一条。要看真实项目的近期讨论，请按[只读面板](docs/setup.md#只读面板)指定身份。
 
 原版消息队列、任务和文件工具保留在完整模式下。旧的 MCP 配置继续有效。要减少模型看到的工具数量，为原生客户端[重新生成精简配置](docs/setup.md#v07-日常通信)并重载。现有配置不自动改写。
 

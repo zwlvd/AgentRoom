@@ -1,8 +1,10 @@
 include README.md
 recursive-include docs *.md
+include docs/agentroom-board.png
 recursive-include tests *.py *.cjs
 include agentroom/schema.sql
 include agentroom/desktop/guard.js
+recursive-include agentroom/board *.html *.css *.js
 recursive-include agentroom/agentroom-collab *.md *.yaml *.py
 prune .local
 prune .venv

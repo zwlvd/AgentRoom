@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agentroom-local"
-version = "0.10.0rc1"
+version = "0.11.0rc1"
 description = "Local project-scoped collaboration for desktop agents, MCP clients and Ollama"
 requires-python = ">=3.11"
 readme = "README.md"
@@ -18,6 +18,7 @@ packages = ["agentroom", "agentroom.desktop"]
 [tool.setuptools.package-data]
 "agentroom.desktop" = ["guard.js"]
 agentroom = [
+    "board/*.html", "board/*.css", "board/*.js",
     "schema.sql", "agentroom-collab/SKILL.md",
     "agentroom-collab/agents/*.yaml", "agentroom-collab/references/*.md",
     "agentroom-collab/scripts/room.py",

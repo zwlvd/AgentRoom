@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>AgentRoom · 协作总览</title>
+<link rel="icon" href="data:,">
+<style>/*STYLE*/</style>
+</head>
+<body>
+<aside id="sidebar">
+  <div class="brand">
+    <svg viewBox="0 0 40 40" aria-hidden="true">
+      <g transform="rotate(-28 20 20)" fill="#ff6135">
+        <rect x="4" y="9" width="9" height="23" rx="4.5"/>
+        <rect x="15.5" y="3" width="9" height="34" rx="4.5"/>
+        <rect x="27" y="9" width="9" height="23" rx="4.5"/>
+      </g>
+    </svg>AgentRoom
+  </div>
+  <div class="project"><div id="projectIcon"></div><div><small>当前项目</small><strong id="project"></strong></div></div>
+  <div class="nav-title">工作区</div>
+  <nav aria-label="工作区" id="nav"></nav>
+  <div class="nav-title staff">协作成员 <span id="total"></span></div>
+  <div id="people"></div>
+  <footer><div id="shield"></div><div><b>本机只读</b><small id="version"></small></div></footer>
+</aside>
+<main>
+  <header>
+    <div class="heading"><h1 id="heading">协作总览</h1><span id="mode"></span></div>
+    <div class="tools">
+      <label id="finder"><span id="glass"></span><input id="query" placeholder="搜索主题或消息" type="search" aria-label="搜索主题或消息" maxlength="100"><kbd>/</kbd></label>
+      <button id="theme" class="icon" aria-label="切换外观" title="切换外观"></button>
+    </div>
+  </header>
+  <div id="connection" role="status" hidden></div>
+  <div id="network"></div>
+  <div id="content"></div>
+  <div id="footnote"></div>
+</main>
+<dialog id="detail" aria-label="讨论详情"></dialog>
+<script type="application/json" id="seed"><!--SEED--></script>
+<script>/*SCRIPT*/</script>
+</body>
+</html>

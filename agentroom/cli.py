@@ -21,6 +21,12 @@ def parser():
     sub = p.add_subparsers(dest="cmd", required=True)
     chats.commands(sub)
     contact.commands(sub)
+    board = sub.add_parser("board", help="Read-only local collaboration board")
+    board.add_argument("sender", nargs="?", help="Your name:generation from status")
+    board.add_argument("--demo", action="store_true", help="Use a synthetic project in a temporary folder")
+    board.add_argument("--export", type=Path, help="Write a standalone HTML snapshot to a new file")
+    board.add_argument("--port", type=int, default=0)
+    board.add_argument("--ttl", type=int, default=1800, help="Stop after this many seconds")
     sub.add_parser("doctor", help="Check local executables without reading chat histories")
     sub.add_parser("events", help="Show recent transport metadata without prompts or responses")
     sub.add_parser("skill-path", help="Locate the bundled AgentRoom skill source")
@@ -209,6 +215,10 @@ def doctor():
 
 
 def run(a):
+    if a.cmd == "board":
+        from .board_view import run as show
+
+        return show(a)
     if a.cmd == "skill-path":
         return str(Path(__file__).resolve().with_name("agentroom-collab"))
     if a.cmd == "skill-install":

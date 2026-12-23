@@ -22,6 +22,79 @@ python -m agentroom skill-install --zip "agentroom-collab.zip"
 python -I "SKILL_DIR/scripts/room.py" -w "PROJECT" status
 ```
 
+## 只读面板
+
+在候选版源码目录运行。任选一条命令，前两条仅使用临时项目和示例数据。
+
+```sh
+python -m agentroom board --demo
+python -m agentroom board --demo --export tour.html
+python -m agentroom -w "PROJECT" --home "STATE" board codex:1 --ttl 1800
+```
+
+查看已有项目时，用项目实际根目录、状态目录和自己的绑定地址替换示例值。使用默认状态位置时省略 `--home "STATE"`。从 Skill 的 `status` 取地址。完整 CLI 提供面板，便携 Skill 不会启动 Web 服务。
+
+终端会输出一个仅本机可用的随机链接。打开后点成员可筛选讨论，按 `/` 搜索，点标题查看详情。网络图展示自己和最多两位伙伴，侧栏列出成员。连线代表近期交流，成员状态按本项目可见的消息计算，无法判断宿主是否正在运行。
+
+- 实时页可见时每 5 秒读取一次，默认 30 分钟后停止服务。也可在终端按 Ctrl+C 结束。换绑或连接中断后页面提示暂停，旧内容可能仍在屏幕上。
+- 仅展示最近最多 80 轮可见讨论、自己发出的单聊和独立聊天。面板不领取消息、不清未读、不唤醒客户端。无需启动面板也能正常通信。
+- `--export` 只写入新的 HTML 文件，不开端口。真实项目导出文件含有明文消息。请勿公开链接、快照或复制出的记录。
+
+## 反问、交接和提醒
+
+使用新版 MCP 的 `list_agents()` 核实项目、身份、`actions` 和收件人的 `original`、`new`。两种联系途径分别授权。看 `next_action` 区分等待就绪、检查监听和缺少权限。使用便携脚本时先查 `status`，再带 `--as 名称:代次` 查一次自己的路由。以下是 MCP 调用示例。
+
+### 反问只回到提问者
+
+```python
+discuss(topic="登录", targets=["cursor", "antigravity"], body="首版怎样登录？", key="p1", notify="attention")
+discussion(topic="登录", key="p1")
+```
+
+假设 Cursor 需要确认是否支持微信。读对应结果的 `question`，在用户已经给出明确答案且 `can_continue=true` 时，使用原问题的 `delivery` 定向补充。
+
+```python
+discuss(topic="登录", targets=["cursor"], body="仅邮箱", key="p2", answer_to="原问题的投递号")
+discussion(topic="登录", key="p2")
+```
+
+沿用主题，换一个新 key。每次只补充给反问者，带回最初问题和此前确认的节选。每条链最多补充三次。已经续问时旧轮记录为 `continued`，按 `continued_by` 查新轮结果。是否展示过回复与是否还有问题待确认分别统计。
+
+| 消息类型 | 收件方如何使用 | 对方看到的结果 |
+| --- | --- | --- |
+| ask | 发起讨论，或对已领取的问题用 `report(delivery, "ask", "还需要支持微信吗？")` | 反问会结束这一轮，显示 needs_input |
+| reply | `report(delivery, "reply", "首版推荐邮箱验证码")` | 计为正式答复 |
+| progress | `report(delivery, "progress", "正在核对流程")` | 最多 500 字，重复内容去重，不触发提醒，保留回答资格 |
+| blocked | `report(delivery, "blocked", "缺少范围说明")` | 已收到请求但无法继续，按 needs_input 处理。投递前的 blocked 另表示未发出 |
+| handoff | 通过 handoff 显式指定目标、范围与下一步 | 接手者收到摘要 |
+
+邮箱接收者先用 `receive()` 领取。原生聊天按编号正常回答，遇到标有 `[讨论]` 的问题才可用 `AR-编号 [ASK] 问题` 或 `AR-编号 [BLOCKED] 原因`。旧版收件工具继续支持普通答复，带类型的回复需要新版接收端。
+
+### 先看摘要再交接
+
+```python
+handoff(to="antigravity", topic="登录", key="h1", goal="检查首版方案",
+        summary="首版限定邮箱登录", constraints="保留现有 API", next_step="列出边界用例",
+        source="p2", preview=True)
+```
+
+核对预览后去掉 `preview=True` 再提交。只有显式指定 source 才引用同一主题下自己发起的已完成轮次，最多一轮，每位最多 300 字。默认在 Codex 与反重力间新开聊天，需要独立聊天授权，反重力 App 还需要项目监听。用 `result(to="antigravity", chat="h1", key="h1")` 查新聊天。明确交给原聊天时用 `new=False` 并查 `discussion(topic="登录", key="h1")`。Cursor 只支持原聊天。交接内容不授予执行权限。
+
+### 只在需要时提醒
+
+| discuss 的 notify | 提醒条件 |
+| --- | --- |
+| off | 默认关闭 |
+| first | 首个正式答复，反问和普通进度不算 |
+| all | 所有路径结束，可能包括未发出或反问。检查 complete 和每人的状态 |
+| attention | 有反问、阻碍、未发送或投递异常 |
+
+每轮最多一条。用 `updates()` 查询，按事件的 topic 和 key 查详情。读完提醒用 `updates(ack="事件的 token")` 单独确认。展示答复后再用 `acknowledge(delivery="对应的 reply_delivery")`。重启后可找回未确认提醒，旧接收端的普通回执也可在查询时补记。
+
+MCP 客户端可用 `logging/setLevel` 订阅后续提醒，级别 notice 可接收所有提醒，warning 只接收 attention。宿主是否唤醒模型由其自身决定。MCP 的 `updates(wait=30)` 最长等待 60 秒，脚本 `updates --wait 120` 最长 3600 秒。支持后台任务完成通知的宿主可安排一次有界等待。
+
+仅当用户明确希望提醒回到发起的 Codex 线程且 `native_wake` 可用时，才给 discuss 加 `wake=True`。系统最多提交一次只含编号和查询步骤的提示，实际处理取决于客户端。本版不保证从空闲状态唤醒 Cursor 或反重力。请保留原有监听和权限边界。更多脚本示例见[协作技能说明](../agentroom/agentroom-collab/references/dialogue.md)。
+
 ## v0.8 多人讨论
 
 **试用时保留正在使用的版本。** 用独立源码目录运行 `python -m agentroom demo --timeout 30` 即可体验临时项目。若需单独测试 Skill，可用 `python -m agentroom skill-install --zip preview.zip` 导出到新文件，在单独目录解压运行。请在测试项目指定独立的 `--home`，放到项目根目录之外。避免替换运行中的安装、钩子或用户级 Skill。
