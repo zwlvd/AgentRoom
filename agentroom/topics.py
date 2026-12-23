@@ -212,14 +212,23 @@ _VISIBLE = """
 
 
 def _list(db, params):
+    # A topic can still need a decision after its incoming reply has been shown.
+    attention = "0"
+    if dialogue.exists(db):
+        attention = """SUM(CASE WHEN r.sender=:me AND d.state='replied'
+            AND EXISTS (SELECT 1 FROM discussion_reports s WHERE s.delivery=p.delivery
+                        AND s.kind IN ('ask','blocked'))
+            AND NOT EXISTS (SELECT 1 FROM discussion_options o JOIN discussion_peers child
+                            ON child.turn=o.turn WHERE o.parent=p.delivery AND child.delivery IS NOT NULL)
+            THEN 1 ELSE 0 END)"""
     rows = _query(
         db,
-        """
+        f"""
         SELECT r.topic, MAX(r.id) AS latest, COUNT(DISTINCT r.id) AS rounds,
                SUM(CASE WHEN r.sender=:me AND d.state='replied' AND a.shown IS NULL THEN 1 ELSE 0 END)
                  AS unread,
                SUM(CASE WHEN d.state IN ('queued','reserved','received') THEN 1 ELSE 0 END) AS pending,
-               COUNT(p.blocked) AS blocked
+               COUNT(p.blocked) AS blocked, {attention} AS needs_input
         """
         + _VISIBLE
         + """
@@ -244,27 +253,32 @@ def _snapshot(actor, params):
             return [] if params["topic"] is not None else {"topics": [], "next_before": None}
         if params["topic"] is None:
             return _list(db, params)
-        # Page whole rounds, never a subset of a round's targets.
-        rows = _query(
-            db,
-            """
+        return page_rows(db, params)
+
+
+def page_rows(db, params):
+    # Page whole rounds, never a subset of a round's targets.
+    rows = _query(
+        db,
+        """
             WITH visible AS (SELECT r.id """
-            + _VISIBLE
-            + """
-              AND r.topic=:topic AND (:before IS NULL OR r.id<:before)
+        + _VISIBLE
+        + """
+              AND (:topic IS NULL OR r.topic=:topic) AND (:before IS NULL OR r.id<:before)
               AND (:key IS NULL OR (r.sender=:me AND r.generation=:version AND r.request_key=:key))
               GROUP BY r.id ORDER BY r.id DESC LIMIT :size)
             SELECT r.id,r.sender,r.topic,r.request_key AS key,r.body,r.created,
                    p.name AS target,p.generation,p.blocked,p.delivery,p.dispatch,d.state,d.seq,d.answer AS answer_seq,
-                   a.id AS reply_delivery,a.accepted,a.shown,reply.body AS answer,
+                   b.name IS NOT NULL AS paired,
+                   a.id AS reply_delivery,a.accepted,a.shown,reply.body AS answer,reply.created AS replied_at,
                    CASE WHEN b.client='antigravity' AND r.sender=:me AND d.state IN ('reserved','received')
                         THEN m.topic END AS reconcile
             """
-            + _VISIBLE
-            + " AND r.id IN visible ORDER BY r.id DESC,p.name",
-            params,
-        )
-        return dialogue.decorate(db, rows)
+        + _VISIBLE
+        + " AND r.id IN visible ORDER BY r.id DESC,p.name",
+        params,
+    )
+    return dialogue.decorate(db, rows)
 
 
 def _collect(actor, rows):
@@ -308,7 +322,12 @@ def _collect(actor, rows):
                     confirmed=False,
                     question=row["question"],
                     continued_by=continued,
-                    can_continue=not continued and turn["depth"] < dialogue.MAX_FOLLOWUPS,
+                    can_continue=bool(
+                        row["sender"] == actor.name
+                        and row["paired"]
+                        and not continued
+                        and turn["depth"] < dialogue.MAX_FOLLOWUPS
+                    ),
                 )
                 turn["complete"] = False
                 if not continued:

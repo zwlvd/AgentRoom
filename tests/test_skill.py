@@ -116,6 +116,30 @@ class SkillTests(unittest.TestCase):
         s.bind("lead", session="new", replace=True)
         self.cli(*self.me, "call", "list_agents", error="Expired binding")
 
+    def test_portable_clarification_receipt_and_handoff(self):
+        skill.package(self.parent)
+        store = Store(self.root, self.home)
+        for name in ("lead", "one", "two"):
+            store.bind(name)
+        lead, one, two = [("--as", name + ":1") for name in ("lead", "one", "two")]
+        self.cli(*lead, "discuss", "登录", "q", "设计流程", "--to", "one:1", "--notify", "attention")
+        item = self.cli(*one, "call", "receive")["messages"][0]
+        self.cli(*one, "report", item["delivery"], "ask", "范围？")
+        [receipt] = self.cli(*lead, "updates")["events"]
+        self.assertEqual(receipt["key"], "q")
+        self.assertFalse(self.cli(*lead, "updates", "--ack", receipt["token"])["events"])
+        self.cli(*lead, "discuss", "登录", "q2", "仅邮箱", "--to", "one:1", "--answer-to", item["delivery"])
+        item = self.cli(*one, "call", "receive")["messages"][0]
+        self.assertIn("设计流程", item["body"])
+        self.cli(*one, "report", item["delivery"], "reply", "邮箱验证码")
+        handoff = (*lead, "handoff", "two:1", "登录", "h", "测试", "列出用例", "--original", "--source", "q2")
+        preview = self.cli(*handoff, "--preview")
+        self.assertFalse(self.cli(*two, "call", "receive")["messages"])
+        self.cli(*handoff)
+        [item] = self.cli(*two, "call", "receive")["messages"]
+        self.assertIn("邮箱验证码", item["body"])
+        self.assertEqual(item["body"], preview["brief"])
+
     def test_portable_discussion_survives_process_exit(self):
         archive = self.base / "agentroom.zip"
         skill.package(archive=archive)

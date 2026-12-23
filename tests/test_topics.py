@@ -280,7 +280,7 @@ class TopicTests(unittest.TestCase):
         ag = self.bind("ag", "antigravity")
         c = Contact(self.lead, sidecar=ag)
         with patch.object(chats, "_launch"):
-            row = c.discuss("topic", ["ag", "alpha"], "test", "one")
+            row = c.discuss("topic", ["ag", "alpha"], "test", "one", notify="first")
         delivery = row["results"][0]["delivery"]
         job = native.reserve(ag, delivery)
         folder = self.s.root / ".gemini/antigravity/brain" / ag.binding["session"] / ".system_generated/logs"
@@ -300,6 +300,8 @@ class TopicTests(unittest.TestCase):
                     ),
                     encoding="utf-8",
                 )
+                notices = c.updates()["events"]
+                self.assertEqual(len(notices), int(prompt == job["prompt"]))
                 result = c.discussion("topic", "one")["results"][0]
                 self.assertEqual(result["confirmed"], prompt == job["prompt"])
             self.assertEqual(result["answer"], "correct")

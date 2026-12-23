@@ -20,10 +20,11 @@ description: 用户要求与本机其他 AI 协作时，用 AgentRoom 后台通�
 
 每题用新短英文数字 key，重试保持原参数。超时只查结果。仅展示 confirmed=true 且 state=replied 的答案，区分 pending、blocked、needs_input。展示后逐个 `acknowledge(delivery=reply_delivery)`。收到反问先核对已有决定，缺少用户意图就询问用户。绝不擅自批准权限。
 
-没有项目 MCP 时使用随附脚本。自定义状态目录在子命令前加 `--home "STATE"`。从 status 取准确地址，不猜代次。旧 MCP 没有 discuss 时按已授权的 send 分别提问，独立 key。
+没有项目 MCP 时使用随附脚本。自定义状态目录在子命令前加 `--home "STATE"`。从 status 取准确地址，不猜代次。确认自己对应的绑定后用带 --as 的 status 查路由。旧 MCP 没有 discuss 时按已授权的 send 分别提问，独立 key。
 
 ```sh
 python -I "SKILL_DIR/scripts/room.py" -w "PROJECT" status
+python -I "SKILL_DIR/scripts/room.py" -w "PROJECT" --as codex:1 status
 python -I "SKILL_DIR/scripts/room.py" -w "PROJECT" --as codex:1 send cursor:1 a1 "空值如何处理？"
 ```
 

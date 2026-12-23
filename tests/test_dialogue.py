@@ -43,6 +43,9 @@ class DialogueTests(unittest.TestCase):
         self.assertNotIn("answer", item)
         self.assertFalse(item["confirmed"])
         self.assertTrue(self.me.acknowledge(item["reply_delivery"])["first"])
+        self.assertEqual(self.c.discussion()["topics"][0]["needs_input"], 1)
+        self.assertEqual(Contact(self.peer).discussion()["topics"][0]["needs_input"], 0)
+        self.assertFalse(Contact(self.peer).discussion("登录")["rounds"][0]["results"][0]["can_continue"])
         for names in (["other"], ["peer", "other"]):
             with self.assertRaises(RoomError):
                 self.c.discuss("登录", names, "支持", "k", answer_to=d)
@@ -59,6 +62,7 @@ class DialogueTests(unittest.TestCase):
         with self.assertRaises(RoomError):
             self.c.discuss("登录", ["peer"], "支持", "k", answer_to=d)
         self.assertEqual(self.c.discussion("登录", "p1")["results"][0]["continued_by"], "p2")
+        self.assertEqual(self.c.discussion()["topics"][0]["needs_input"], 0)
         [msg] = self.peer.receive()["messages"]
         self.assertIn("支持微信吗", msg["body"])
         self.assertFalse(self.other.receive()["messages"])
@@ -68,13 +72,18 @@ class DialogueTests(unittest.TestCase):
     def test_chain_limit_even_for_native_markers(self):
         d = self.ask()
         for i in range(4):
-            self.peer.reply(d, "[BLOCKED] 需要补充")
+            self.peer.reply(d, f"[BLOCKED] 需要补充{i}")
             outcome = self.c.discussion("登录", f"p{i + 1}")["results"][0]
             self.assertEqual(outcome["kind"], "blocked")
             self.assertEqual(outcome["can_continue"], i < 3)
             if i < 3:
-                self.c.discuss("登录", ["peer"], "补充", f"p{i + 2}", answer_to=d)
-                d = self.peer.receive()["messages"][0]["delivery"]
+                self.c.discuss("登录", ["peer"], f"回应{i}", f"p{i + 2}", answer_to=d)
+                [request] = self.peer.receive()["messages"]
+                self.assertEqual(request["body"].count("检查接口"), 1)
+                for n in range(i + 1):
+                    self.assertIn(f"需要补充{n}", request["body"])
+                    self.assertIn(f"回应{n}", request["body"])
+                d = request["delivery"]
         with self.assertRaisesRegex(RoomError, "limit"):
             self.c.discuss("登录", ["peer"], "补充", "last", answer_to=d)
 

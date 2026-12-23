@@ -43,24 +43,17 @@ def validate_retry(db, turn, kind, parent, notify, wake):
 def followup(db, actor, topic, peers, delivery, body):
     require(len(peers) == 1, "Answer just the peer that asked")
     peer = peers[0]
-    q = one(
-        db,
-        """
-        SELECT r.body AS original, s.body, o.depth
+    query = """
+        SELECT r.body AS original, s.body, o.depth, o.parent
         FROM discussion_peers p JOIN discussion_rounds r ON r.id=p.turn
         JOIN discussion_options o ON o.turn=r.id
         JOIN discussion_reports s ON s.delivery=p.delivery
         JOIN deliveries d ON d.id=p.delivery
         WHERE p.delivery=? AND r.sender=? AND r.generation=? AND r.topic=?
           AND p.name=? AND p.generation=? AND s.kind IN ('ask','blocked') AND d.state='replied'
-        """,
-        identifier(delivery),
-        actor.name,
-        actor.version,
-        topic,
-        peer.name,
-        peer.version,
-    )
+        """
+    scope = actor.name, actor.version, topic, peer.name, peer.version
+    q = one(db, query, identifier(delivery), *scope)
     require(q["depth"] < MAX_FOLLOWUPS, "Clarification limit reached. Report the open issue.")
     require(
         not db.execute(
@@ -70,18 +63,26 @@ def followup(db, actor, topic, peers, delivery, body):
         ).fetchone(),
         "Already continued. Check the existing round",
     )
-    note = (
-        f"上轮问题（节选）\n{q['original'][:900]}\n对方待确认（节选）\n{q['body'][:700]}\n"
-        f"本轮补充\n{body}\n请根据补充继续原问题。"
-    )
-    return q["depth"] + 1, content(note)
+    # A mailbox reader can be a fresh process with no memory of previous turns.
+    # Fetch only ancestors on this same path, never a topic-wide transcript.
+    chain = [q]
+    for _ in range(q["depth"]):
+        chain.append(one(db, query, chain[-1]["parent"], *scope))
+    parts = [f"最初问题（节选）\n{chain[-1]['original'][:900]}"]
+    for previous, supplement in zip(reversed(chain[1:]), reversed(chain[:-1])):
+        parts.append(f"此前确认（节选）\n{previous['body'][:300]}\n{supplement['original'][:400]}")
+    parts.extend([f"对方待确认（节选）\n{q['body'][:700]}", f"本轮补充\n{body}\n请根据补充继续原问题。"])
+    return q["depth"] + 1, content("\n".join(parts))
 
 
 def record(db, delivery, body):
     """Only recognize explicit response markers on tagged discussions, never on v0.7 messages."""
     if not exists(db):
         return None
-    path = db.execute("SELECT turn FROM discussion_peers WHERE delivery=?", (delivery,)).fetchone()
+    path = db.execute(
+        "SELECT turn FROM discussion_peers JOIN discussion_options USING(turn) WHERE delivery=?",
+        (delivery,),
+    ).fetchone()
     if not path:
         return None
     for prefix, kind in MARKERS.items():

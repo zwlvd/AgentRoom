@@ -17,7 +17,7 @@ def exists(db):
     return db.execute("SELECT 1 FROM sqlite_master WHERE name='discussion_alerts'").fetchone() is not None
 
 
-def record(db, turn):
+def record(db, turn, *, recovered=False):
     """Called inside the transaction settling a path. One receipt maximum per opted-in round."""
     if turn is None or not exists(db):
         return None
@@ -56,13 +56,14 @@ def record(db, turn):
     ):
         return None
     token = uid()
-    route = "pending" if opt["wake"] else "inbox"
+    # Do not wake a client for historical results found during a later inbox check.
+    route = "pending" if opt["wake"] and not recovered else "inbox"
     db.execute(
         """INSERT INTO discussion_alerts(token,turn,reason,created,callback)
                   VALUES(?,?,?,?,?)""",
         (token, turn, policy, time.time(), route),
     )
-    return token if opt["wake"] else None
+    return token if route == "pending" else None
 
 
 def publish(store, token):
@@ -131,6 +132,41 @@ def page(db, actor, after=0, limit=20, unread=True):
     return output
 
 
+def _recover(actor):
+    """Catch late App transcripts and terminal transitions made outside the new reply hook."""
+    with actor.tx(False) as db:
+        if not exists(db):
+            return
+        rows = db.execute(
+            """SELECT r.id, o.notify, d.state, b.client, m.topic, s.kind
+               FROM discussion_rounds r JOIN discussion_options o ON o.turn=r.id
+               JOIN discussion_peers p ON p.turn=r.id
+               LEFT JOIN deliveries d ON d.id=p.delivery LEFT JOIN messages m ON m.seq=d.seq
+               LEFT JOIN agents b ON b.name=p.name AND b.generation=p.generation
+               LEFT JOIN discussion_reports s ON s.delivery=p.delivery AND s.kind IN ('ask','blocked')
+               WHERE r.sender=? AND r.generation=? AND o.notify!='off'
+                 AND NOT EXISTS (SELECT 1 FROM discussion_alerts n WHERE n.turn=r.id)
+                 AND (o.notify!='attention' OR d.state!='replied' OR s.kind IS NOT NULL)""",
+            (actor.name, actor.version),
+        ).fetchall()
+    retry, pending, transcripts = set(), set(), set()
+    for row in rows:
+        if row["state"] in ACTIVE:
+            if row["notify"] == "all":
+                pending.add(row["id"])
+            if row["client"] == "antigravity" and row["state"] in ("reserved", "received"):
+                transcripts.add(row["topic"])
+        elif row["notify"] in ("all", "attention") or (row["state"] == "replied" and not row["kind"]):
+            retry.add(row["id"])
+    retry -= pending
+    if retry:
+        with actor.tx() as db:
+            for turn in sorted(retry):
+                record(db, turn, recovered=True)
+    for topic in transcripts:
+        native.reconcile(actor, topic)
+
+
 def read(actor, after=0, wait=0, ack=None, limit=20, *, max_wait=60):
     require(type(wait) in (int, float) and 0 <= wait <= max_wait, f"wait must be 0..{max_wait}")
     require(
@@ -150,7 +186,11 @@ def read(actor, after=0, wait=0, ack=None, limit=20, *, max_wait=60):
                 "Unknown receipt",
             )
     deadline = time.monotonic() + wait
+    next_check = 0
     while True:
+        if time.monotonic() >= next_check:
+            _recover(actor)
+            next_check = time.monotonic() + 2
         with actor.tx(False) as db:
             rows = page(db, actor, after, limit)
         if rows or time.monotonic() >= deadline:

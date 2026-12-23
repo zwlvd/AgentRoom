@@ -75,6 +75,24 @@ class ReceiptTests(unittest.TestCase):
         with self.assertRaises(RoomError):
             self.c.discuss("text", ["cu"], "test", "xy", notify="first", wake=True)
 
+    def test_old_receivers_and_revocation_can_be_recovered_without_replaying_wake(self):
+        self.s.bind("cd", "codex", str(uuid.uuid4()))
+        c = Contact(self.s.agent("cd"))
+        with patch.object(chats, "_launch") as launch:
+            c.discuss("legacy", ["a", "b"], "question", "old", notify="all", wake=True)
+            with patch.object(alerts, "record", return_value=None):
+                self.respond("a")
+                self.assertFalse(c.updates()["events"])
+                self.respond("b")
+            [event] = c.updates()["events"]
+            self.assertEqual((event["key"], event["callback"]), ("old", "inbox"))
+            self.assertFalse(c.updates(ack=event["token"])["events"])
+            c.discuss("legacy", ["a", "b"], "question", "rev", notify="attention", wake=True)
+            self.s.bind("a", session="another", replace=True)
+            [event] = c.updates()["events"]
+            self.assertEqual((event["key"], event["reason"]), ("rev", "attention"))
+            launch.assert_not_called()
+
     def test_callback_only_once_to_pinned_sender_without_body(self):
         self.s.bind("cd", "codex", str(uuid.uuid4()))
         c = Contact(self.s.agent("cd"))

@@ -16,6 +16,8 @@ CASES = (
     ("切到窗口，截一张当前界面的图。", "computer-use"),
     ("请在同一个项目给反重力单独开个会话讨论验证方案。", "agentroom-collab"),
     ("新开Codex Plan1 只讨论这个设计。", "agentroom-collab"),
+    ("给反重力预览一份刚才讨论的交接摘要。", "agentroom-collab"),
+    ("查一下 AgentRoom 有没有需要我确认的提醒。", "agentroom-collab"),
 )
 
 
@@ -94,6 +96,9 @@ def main():
         "result",
         "discuss",
         "discussion",
+        "report",
+        "updates",
+        "handoff",
         "list_chats",
         "report_status",
         "script_status",
@@ -104,7 +109,7 @@ def main():
     ]
     system = (
         "按技能选择下一步。script_status 表示脚本 status。report_status 表示报告状态并停止。"
-        "给出的 MCP 为 v0.8 精简配置。\n" + skill
+        "给出的 MCP 为 v0.11 精简配置。\n" + skill
     )
     for context, expected in (
         ("请问 Cursor 如何处理异常。项目 MCP 可用，尚未查询状态。", "list_agents"),
@@ -139,6 +144,12 @@ def main():
         ("查询刚才多人讨论的进度，主题为空值，key 为 r2。", "discussion"),
         ("找回上周的讨论主题列表。", "discussion"),
         ("继续空值讨论，只让 Cursor 解释一下它上次的理由。cursor original=ready。", "discuss"),
+        ("只查一下 AgentRoom 的提醒，先别打开具体讨论。", "updates"),
+        ("self=codex。把登录方案交给反重力新聊天，先看摘要。antigravity new=ready。", "handoff"),
+        (
+            "Cursor 反问是否支持邮箱。已确认仅邮箱，can_continue=true。请把补充告诉它。cursor original=ready。",
+            "discuss",
+        ),
     ):
         check("本项目 MCP list_agents 已核对项目和身份。" + context, expected, system, choices)
     print(f"{sum(checks)}/{len(checks)} choices matched. No actions executed.")
