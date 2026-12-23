@@ -2,6 +2,26 @@
 
 Windows 实测使用独立测试目录和编号聊天。为保护本机隐私，本页不提供本机配置、真实 UUID、完整日志或桌面截图。
 
+## v0.6.0 反重力桌面端同项目接手
+
+2026-12-23，Windows，Antigravity App 2.40.0，配对项目为 AgentRoomLab。使用 App 项目终端的 `agentapi new-conversation`。测试者在客户端完成必要的命令批准。没有使用键鼠自动化、修改沙箱设置或导入 CLI 的聊天记录。
+
+| 测试 | 结果 |
+| --- | --- |
+| AR301、AR302 | 终端沙箱内连接本机 App 服务超时，未提交用户问题。 |
+| AR303、AR304 | 经客户端允许后，项目终端创建新顶层会话，另一独立 App 入口核对项目 ID、会话层级和工作目录，并取回记忆词 Cedar。用户在对应项目的聊天列表中看到了 AR303，确认可以点开继续聊天。 |
+| AR305、AR306 | 从 App 聊天启动有时限的项目监听。Codex 在监听就绪后请求新建，App 先回答 51，自动追问返回 Willow 53。 |
+| AR307 | 两个 MCP 客户端并发发起，反重力默认走 App，Codex 使用独立线程。两边都正确复述各自的随机码，两个新聊天、四个回合、原收件箱零新增，耗时 47.09 秒。 |
+| AR308 | 升级后的共用 Skill 未指定客户端类型，默认创建 `AgentRoom AR308`。随后通过 App 的用户消息入口发送无协议编号的普通追问，原会话只回答“青松”。App 记录两轮，AgentRoom 请求表仍只有首轮。 |
+
+AgentRoom 的本机模型路由评估覆盖 20 个场景，20/20 选对下一步。该评估不执行候选动作。未验证长期无人值守或客户端重启后仍保持运行。监听器退出后应在目标项目内重新启动。
+
+复测需要在专用项目[启动 App 监听](setup.md#在反重力项目内启动监听)，安装 MCP v1 SDK，登录 Codex，使用新标签。以下测试会创建两个真实会话并临时注册一次 App Sidecar 追问。
+
+```sh
+python -m tests.new_chats_live -w PROJECT --home STATE --label TestDesktop42 --create-test-chats --app-with-sidecar
+```
+
 ## v0.5.0 同项目双向新会话
 
 2026-12-23，在 Windows 专用测试项目使用 Codex CLI 0.179.0、Antigravity App 和 agy 1.6.2，全部通过后台接口完成。新会话和旧配对分别保存。

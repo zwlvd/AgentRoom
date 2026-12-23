@@ -1,6 +1,6 @@
 interface:
   display_name: "AgentRoom 协作"
-  short_description: "让 Codex 和反重力在同项目新开会话、追问，也可与 Cursor 协作"
+  short_description: "让 Codex 和反重力在桌面端同项目新开会话、追问，也可与 Cursor 协作"
   default_prompt: "使用 $agentroom-collab 在同一项目给反重力新开一个会话，讨论当前方案的风险并汇总回复。"
 policy:
   allow_implicit_invocation: true

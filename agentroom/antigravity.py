@@ -1,4 +1,4 @@
-"""Official Antigravity App agentapi. Only the Sidecar host supplies the runtime."""
+"""Official Antigravity App agentapi in an App terminal or a Sidecar."""
 
 import json
 import os
@@ -12,7 +12,7 @@ from .store import RoomError, canonical, require
 
 
 def agentapi():
-    require(os.getenv("ANTIGRAVITY_LS_ADDRESS"), "Antigravity Sidecar runtime required")
+    require(os.getenv("ANTIGRAVITY_LS_ADDRESS"), "Run from the Antigravity App project terminal or Sidecar")
     if os.name == "nt":
         server = Path.home() / "AppData/Local/Programs/antigravity/resources/bin/language_server.exe"
         require(server.is_file(), "Antigravity App executable unavailable")
@@ -34,8 +34,9 @@ def matches_uri(uri, root):
     return Path(path).is_absolute() and canonical(path) == canonical(root)
 
 
-def verify(agent, metadata):
+def verify(agent, metadata, session=None):
     binding = agent.binding
+    sid = session or binding["session"]
     require(binding["client"] == "antigravity", "Wrong host")
     require(isinstance(metadata, dict) and metadata, "Missing conversation metadata")
     project = metadata.get("projectId")
@@ -44,13 +45,17 @@ def verify(agent, metadata):
         "Project mismatch. Bind the Antigravity project UUID as --instance",
     )
     require(
-        metadata.get("rootConversationId") in (None, "", binding["session"])
-        and metadata.get("conversationId", binding["session"]) == binding["session"]
+        metadata.get("rootConversationId") in (None, "", sid)
+        and metadata.get("conversationId", sid) == sid
         and not metadata.get("parentConversationId")
         and metadata.get("nestingDepth", 0) == 0
         and not metadata.get("isBattleModeFork")
         and not metadata.get("subagentSpec"),
         "Refusing nested or unrelated chat",
+    )
+    require(
+        not any(metadata.get(key) for key in ("archived", "hidden", "isArchived", "isHidden", "isEphemeral")),
+        "Conversation is hidden or archived",
     )
     uris = metadata.get("workspaceUris")
     require(
@@ -82,16 +87,16 @@ def api_call(argv):
     )
 
 
-def verify_target(agent):
+def verify_target(agent, session=None):
     cmd = agentapi()
     try:
-        result = api_call(cmd + ["get-conversation-metadata", agent.binding["session"]])
+        result = api_call(cmd + ["get-conversation-metadata", session or agent.binding["session"]])
         data = json.loads(result.stdout)
         metadata = data["response"]["conversationMetadata"]["metadata"]
     except (KeyError, ValueError, TypeError, OSError, subprocess.TimeoutExpired) as exc:
         raise RoomError("agentapi metadata lookup failed") from exc
     require(result.returncode == 0 and not data.get("error"), "agentapi rejected metadata request")
-    verify(agent, metadata)
+    verify(agent, metadata, session)
     agent.store.record(agent.binding, "agentapi", "get-conversation-metadata", "verified")
     return cmd
 

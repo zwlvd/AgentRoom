@@ -9,12 +9,12 @@ import time
 import uuid
 from pathlib import Path
 
-from . import native
+from . import app_chats, native
 from .room import content
 from .store import RoomError, identifier, one, require, uid
 
 MAX_AGE = 210
-COMMANDS = ("new-chat", "continue-chat", "chat-status", "list-chats")
+COMMANDS = ("new-chat", "continue-chat", "chat-status", "list-chats") + app_chats.COMMANDS
 
 
 def check_pair(sender, target):
@@ -35,6 +35,19 @@ def _tables(db):
         body TEXT, state TEXT, answer TEXT, detail TEXT, started REAL,
         UNIQUE(sender,chat,request_key), UNIQUE(sender,chat,round),
         FOREIGN KEY(sender,chat) REFERENCES native_chats(sender,chat))""")
+    app_chats.tables(db)
+
+
+def _surface(db, sender, target, chat):
+    if target.binding["client"] == "codex":
+        return {"surface": "codex"}
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='app_chats'").fetchone():
+        row = db.execute(
+            "SELECT title FROM app_chats WHERE sender=? AND chat=?", (sender.name, chat)
+        ).fetchone()
+        if row:
+            return {"surface": "app", "title": row["title"]}
+    return {"surface": "cli"}
 
 
 def _binding(db, sender, target, chat):
@@ -92,6 +105,7 @@ def recent(sender, target, *, show_session=False):
                 (sender.name, sender.version, target.name, target.version),
             ):
                 row = _expiry(dict(record))
+                row.update(_surface(db, sender, target, row["chat"]))
                 if not show_session:
                     row.pop("session")
                 rows.append(row)
@@ -113,6 +127,7 @@ def status(sender, target, chat, key, wait=0):
                 chat,
                 identifier(key),
             )
+            row.update(_surface(db, sender, target, chat))
         _expiry(row)
         remaining = end - time.monotonic()
         if row["state"] not in ("queued", "running") or remaining <= 0:
@@ -120,7 +135,7 @@ def status(sender, target, chat, key, wait=0):
         time.sleep(min(0.4, remaining))
 
 
-def ask(sender, target, chat, body, key, wait=45, *, create):
+def ask(sender, target, chat, body, key, wait=45, *, create, surface="auto", temporary_sidecar=False):
     """Reserve one turn before starting the native client. Replays only read the reservation."""
     check_pair(sender, target)
     identifier(chat)
@@ -128,9 +143,15 @@ def ask(sender, target, chat, body, key, wait=45, *, create):
     content(body)
     _wait(wait)
     launch = None
+    via_listener = False
     with sender.tx() as db:
         _tables(db)
         current = _binding(db, sender, target, chat)
+        require(create or surface == "auto", "Continuation uses its original surface")
+        if current and surface != "auto":
+            require(
+                _surface(db, sender, target, chat)["surface"] == surface, "Chat belongs to another surface"
+            )
         where = (sender.name, chat)
         prior = db.execute(
             "SELECT round,body FROM chat_turns WHERE sender=? AND chat=? AND request_key=?", (*where, key)
@@ -147,6 +168,7 @@ def ask(sender, target, chat, body, key, wait=45, *, create):
                     (*where, sender.version, target.name, target.version),
                 )
                 number = 1
+                via_listener = app_chats.reserve(db, sender, target, chat, surface)
             else:
                 require(current, "Unknown chat. Start it explicitly with new_chat")
                 last = one(
@@ -155,13 +177,18 @@ def ask(sender, target, chat, body, key, wait=45, *, create):
                     *where,
                 )
                 require(current["session"] and last["state"] == "replied", "Previous turn is not confirmed")
+                if _surface(db, sender, target, chat)["surface"] == "app":
+                    require(
+                        temporary_sidecar,
+                        "App follow-up requires --temporary-sidecar or matching --allow-sidecar",
+                    )
                 number = last["round"] + 1
             launch = uid()
             db.execute(
                 "INSERT INTO chat_turns VALUES(?,?,?,?,?,?,'queued',NULL,NULL,?)",
                 (launch, *where, number, key, body, time.time()),
             )
-    if launch:
+    if launch and not via_listener:
         try:
             _launch(sender.store, launch)
         except OSError:
@@ -195,9 +222,26 @@ def _launch(store, job):
     threading.Thread(target=child.wait, daemon=True).start()
 
 
-def work(store, job):
+def work(store, job, app_token=None):
     """Only the process which changed queued to running can submit a prompt."""
     with store.tx() as db:
+        app = db.execute(
+            """SELECT a.token,a.title,t.round FROM chat_turns t JOIN app_chats a USING(sender,chat)
+              WHERE t.id=?""",
+            (job,),
+        ).fetchone()
+        if app and app["round"] == 1:
+            if (
+                not app_token
+                or app["token"] != app_token
+                or not db.execute(
+                    "SELECT 1 FROM app_listeners WHERE token=? AND state='ready' AND expires>? AND heartbeat>?",
+                    (app_token, time.time(), time.time() - app_chats.STALE),
+                ).fetchone()
+            ):
+                return
+        elif app_token:
+            return
         if not db.execute(
             "UPDATE chat_turns SET state='running' WHERE id=? AND state='queued' AND started>?",
             (job, time.time() - 30),
@@ -219,8 +263,10 @@ def work(store, job):
         client = target.binding["client"]
         if client == "antigravity":
             chat_hosts.project(target)
-        exe = native.executable("codex" if client == "codex" else "agy")
-        prompt = native.prompt({**row, "topic": row["chat"], "task": None})
+        exe = None if app else native.executable("codex" if client == "codex" else "agy")
+        prompt = (
+            app_chats.prompt_for(row) if app else native.prompt({**row, "topic": row["chat"], "task": None})
+        )
 
         def verify(session):
             with sender.tx() as db:
@@ -248,7 +294,15 @@ def work(store, job):
                 )
             state, detail = "unconfirmed", "No verified native reply. Do not resend automatically"
             try:
-                result = host(exe, target, row["session"], job, prompt, verify, row["chat"])
+                if app and row["round"] == 1:
+                    result = app_chats.start_chat(target, app["title"], job, prompt, verify)
+                elif app:
+                    from .sidecar import app_follow
+
+                    app_follow(target, job)
+                    result = app_chats.await_answer(row["session"], job)
+                else:
+                    result = host(exe, target, row["session"], job, prompt, verify, row["chat"])
                 break
             except chat_hosts.PreflightError:
                 # Never retry after an init event or an ambiguous model submission.
@@ -287,7 +341,8 @@ def work(store, job):
 
 
 def commands(sub, *, skill=False):
-    for name in COMMANDS:
+    app_chats.commands(sub, skill=skill)
+    for name in (n for n in COMMANDS if n not in app_chats.COMMANDS):
         parser = sub.add_parser(name, help="Manage a separate same-project Codex / Antigravity discussion")
         if not skill:
             parser.add_argument("name", help="Your paired sender name")
@@ -304,14 +359,32 @@ def commands(sub, *, skill=False):
         parser.add_argument("key", help="Idempotency key for this turn")
         if name != "chat-status":
             parser.add_argument("body")
+        if name == "new-chat":
+            parser.add_argument("--surface", choices=("auto", "app", "cli"), default="auto")
+        elif name == "continue-chat":
+            parser.add_argument(
+                "--temporary-sidecar", action="store_true", help="Allow one verified App follow-up"
+            )
         parser.add_argument("--wait", type=float, default=0 if name == "chat-status" else 45)
 
 
 def command(agent, args):
+    if args.cmd in app_chats.COMMANDS:
+        return app_chats.command(agent, args)
     require(args.generation is not None, "Pin your own --generation from status")
     target = agent.store.agent(args.target, args.target_generation)
     if args.cmd == "list-chats":
         return recent(agent, target, show_session=getattr(args, "show_session", False))
     if args.cmd == "chat-status":
         return status(agent, target, args.chat, args.key, args.wait)
-    return ask(agent, target, args.chat, args.body, args.key, args.wait, create=args.cmd == "new-chat")
+    return ask(
+        agent,
+        target,
+        args.chat,
+        args.body,
+        args.key,
+        args.wait,
+        create=args.cmd == "new-chat",
+        surface=getattr(args, "surface", "auto"),
+        temporary_sidecar=getattr(args, "temporary_sidecar", False),
+    )

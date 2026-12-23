@@ -1,6 +1,7 @@
 """Build an allowlisted, pip-free skill from the same sources as the CLI and MCP server."""
 
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 
@@ -12,6 +13,7 @@ ASSETS = ("SKILL.md", "agents/openai.yaml", "references/team.md", "scripts/room.
 MODULES = (
     "__init__",
     "antigravity",
+    "app_chats",
     "background",
     "chat_hosts",
     "chat_worker",
@@ -22,6 +24,7 @@ MODULES = (
     "mcp",
     "native",
     "room",
+    "sidecar",
     "standby",
     "store",
 )
@@ -38,6 +41,17 @@ def files():
     for module in MODULES:
         payload[f"scripts/_runtime/agentroom/{module}.py"] = _text(base / f"{module}.py")
     return payload
+
+
+def _rename(source, destination):
+    """Windows may briefly hold newly staged files. Never replace a concurrent install."""
+    for attempt in range(5):
+        try:
+            return source.rename(destination)
+        except PermissionError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32) or destination.exists() or attempt == 4:
+                raise
+            time.sleep(0.05 * 2**attempt)
 
 
 def package(root=None, archive=None, *, upgrade=False):
@@ -76,12 +90,12 @@ def package(root=None, archive=None, *, upgrade=False):
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_bytes(data)
         if backup:
-            dest.rename(backup)
+            _rename(dest, backup)
         try:
-            stage.rename(dest)
+            _rename(stage, dest)
         except OSError:
             if backup and not dest.exists():
-                backup.rename(dest)
+                _rename(backup, dest)
             raise
     if backup:
         return {**info, "status": "upgraded", "backup": str(backup)}

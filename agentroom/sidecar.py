@@ -5,6 +5,7 @@ No daemon and no permissions are granted. Only use on a trusted local machine.
 
 import json
 import os
+import sys
 import time
 import uuid
 from contextlib import contextmanager
@@ -172,3 +173,99 @@ def run_child(agent, delivery, key, expiry):
     with tmp.open("xb") as f:
         f.write(as_bytes(result))
     os.replace(tmp, report)
+
+
+def app_follow(target, job):
+    """Opt-in continuation of an App-created chat. No prompt in the Sidecar manifest."""
+    store = target.store
+    token = "agentroom-" + uid()
+    deadline = time.time() + 50
+    exe = Path(sys.executable)
+    if os.name == "nt":
+        exe = exe.with_name("pythonw.exe")
+    require(exe.is_file(), "Background Python executable unavailable")
+    manifest = {
+        "command": str(exe),
+        "args": [
+            "-I",
+            "-X",
+            "utf8",
+            str(Path(__file__).with_name("chat_worker.py")),
+            str(store.root),
+            str(store.home),
+            job,
+            token,
+        ],
+        "restart_policy": "never",
+        "display_name": "AgentRoom follow-up",
+        "description": "Submit a single follow-up to a verified App chat.",
+    }
+    report = store.path.parent / (token + ".json")
+    with target.tx() as db:
+        db.execute("INSERT INTO app_followups VALUES(?,?,?,0)", (job, token, deadline))
+    try:
+        with (
+            registration_lock(store.home),
+            temporary_registration(Path.home() / ".gemini/config", token, manifest),
+        ):
+            while not report.is_file() and time.time() < deadline:
+                time.sleep(0.3)
+            require(
+                report.is_file() and json.loads(report.read_bytes()).get("submitted") is True,
+                "No confirmed App follow-up submission. Inspect the existing conversation",
+            )
+    finally:
+        with store.tx() as db:
+            db.execute("DELETE FROM app_followups WHERE job=? AND token=?", (job, token))
+        report.unlink(missing_ok=True)
+
+
+def app_child(store, job, token):
+    from . import antigravity, app_chats, chats
+
+    require(
+        token == "agentroom-" + uuid.UUID(token[10:]).hex and os.getenv("ANTIGRAVITY_LS_ADDRESS"),
+        "Expected App runtime",
+    )
+    with store.tx() as db:
+        if not db.execute(
+            "UPDATE app_followups SET claimed=1 WHERE job=? AND token=? AND expires>? AND claimed=0",
+            (job, token, time.time()),
+        ).rowcount:
+            return
+        row = one(
+            db,
+            """SELECT t.*,c.session,c.generation,c.target,c.target_generation
+                     FROM chat_turns t JOIN native_chats c USING(sender,chat) JOIN app_chats a USING(sender,chat)
+                     WHERE t.id=? AND t.state='running' AND t.round>1""",
+            job,
+        )
+    sent = False
+    try:
+        sender = store.agent(row["sender"], row["generation"])
+        target = store.agent(row["target"], row["target_generation"])
+        chats.check_pair(sender, target)
+        sid = row["session"]
+        cmd = antigravity.verify_target(target, sid)
+        with sender.tx(False) as db:
+            require(chats._binding(db, sender, target, row["chat"])["session"] == sid, "App chat changed")
+            one(
+                db,
+                "SELECT 1 FROM app_followups WHERE job=? AND token=? AND expires>?",
+                job,
+                token,
+                time.time(),
+            )
+        p = antigravity.api_call([*cmd, "send-message", "--as-user", sid, app_chats.prompt_for(row)])
+        data = json.loads(p.stdout)
+        sent = (
+            not p.returncode
+            and not data.get("error")
+            and data["response"]["sendMessage"]["recipientId"] == sid
+        )
+    finally:
+        report = store.path.parent / (token + ".json")
+        tmp = report.with_suffix(".tmp")
+        with tmp.open("xb") as f:
+            f.write(as_bytes({"submitted": sent}))
+        os.replace(tmp, report)

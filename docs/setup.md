@@ -29,7 +29,32 @@ python -I "SKILL_DIR/scripts/room.py" -w "PROJECT" status
 | 目标 | 准备与实际位置 |
 | --- | --- |
 | Codex | 需已登录的本机 Codex CLI。通过 [App Server](https://developers.openai.com/codex/app-server/) 的 `thread/start` 指定项目目录和只读沙箱，收到答复后尝试命名为 `AgentRoom · 标签`。追问使用原 ID。 |
-| Antigravity | 需已登录的 [agy CLI](https://antigravity.google/docs/cli/headless/) 和 [项目 UUID](https://antigravity.google/docs/projects/?tab=cli)。配对时将项目 UUID 设为 `--instance`。只接受本机项目清单中能核对的单个本地根目录。新聊天在本地 CLI 历史中，桌面 App 可能无法读取。使用 `--sandbox`，权限仍由客户端决定。 |
+| Antigravity App | 默认。在已登录的 App 项目聊天启动下方监听。以项目 UUID 作为配对参数 `--instance`，核对本地项目清单中唯一的目录。每个标签在项目列表里对应一条顶层聊天。 |
+| Antigravity CLI | 显式指定 `--surface cli`。需已登录的 [agy CLI](https://antigravity.google/docs/cli/headless/) 和[项目 UUID](https://antigravity.google/docs/projects/?tab=cli)。沿用 v0.5 独立的本机 CLI 历史。 |
+
+### 在反重力项目内启动监听
+
+1. 安装 v0.6 的 Skill 或完整 CLI。先核对项目根目录、配对名和 generation。示例使用 `antigravity`、`codex` 和第 1 代绑定。
+2. 在已配对的 **Antigravity App 项目聊天** 中，让 Agent 用 Shell 在项目根目录运行一次下列命令，用 `WaitMsBeforeAsync=1000` 转为后台，不需要一直等它结束。普通终端和 Sidecar 不能提供相同的项目上下文。若[终端沙箱](https://antigravity.google/docs/sandbox/)阻止访问本机 App 服务，按客户端正常流程单独批准这条命令。请勿关闭全局沙箱。
+
+```sh
+agentroom app-listen antigravity codex --generation 1 --sender-generation 1 --ttl 28800 --budget 25
+```
+
+只安装了 Skill 时，用以下等价命令，替换两个路径。两端使用自定义状态目录时需在 `--as` 前加 `--home "STATE"`。完整 CLI 则在子命令前加 `-w "PROJECT" --home "STATE"`。
+
+```sh
+python -I "SKILL_DIR/scripts/room.py" -w "PROJECT" --as antigravity --generation 1 app-listen codex --sender-generation 1 --ttl 28800 --budget 25
+```
+
+3. 启动时会新建一条 `AgentRoom Ready` 项目验证聊天。它不携带业务内容，使用一次模型调用。运行下方第一行，看到 `ready` 后，Codex 就可以发起新聊天。第二行仅在希望主动停止时运行。
+
+```sh
+agentroom app-status codex antigravity --generation 1 --target-generation 1
+agentroom app-stop antigravity codex --generation 1 --sender-generation 1
+```
+
+默认 8 小时、最多 25 个新聊天，可设 60 至 86400 秒和 1 至 100 个。监听只接受指定项目和这对绑定，不开端口。到期、额度用尽、终端退出、应用重启或换绑后需要重新启动。未就绪时不会转发到 CLI 或原聊天。已创建的讨论无需监听器即可手动接续。
 
 ### MCP 与项目钩子
 
@@ -41,11 +66,14 @@ agentroom config antigravity mcp --allow-chat codex
 agentroom config antigravity hook --allow-codex codex --allow-chat codex
 ```
 
+第一行允许新建。若还需要让 Codex 自动追问已创建的 App 会话，且允许临时注册 Sidecar，在第一行附加 `--allow-sidecar antigravity`。此授权也会开放原有的原聊天唤醒工具。手动续聊无需此授权。
+
 第三行给反重力 App 原聊天生成可选的项目钩子。按下文说明合并进 `.agents/hooks.json`。钩子核对根目录与发起聊天，只在首轮处理显式命令。原聊天用 `问Codex Q1 问题`。独立聊天用 `新开Codex Risk42 问题`、`追问Codex Risk42 Q2 问题`，检查第二轮用 `查询Codex Risk42 Q2`。首轮的 key 为标签的小写形式，追问为问题编号的小写形式。每次独立讨论换一个标签。
 
 | MCP 方法 | 用途 |
 | --- | --- |
-| `new_chat(chat, body, key, wait=45)` | 用未使用的标签建立独立讨论并发送第一题 |
+| `app_status()` | 目标为反重力时，查监听状态、有效期和剩余次数 |
+| `new_chat(chat, body, key, wait=45, surface="auto")` | 用未使用的标签建立独立讨论。反重力默认选择 app，可显式选 cli |
 | `continue_chat(chat, body, key, wait=45)` | 同一标签，新 key，上一题确认后追问 |
 | `chat_status(chat, key, wait=0)` | 只查这个请求。wait 支持 0 到 60 秒 |
 | `list_chats()` | 查该发起方到指定目标最近 50 个讨论标签及最新请求状态 |
@@ -57,15 +85,15 @@ agentroom config antigravity hook --allow-codex codex --allow-chat codex
 ```sh
 agentroom new-chat codex antigravity Risk42 q1 "空输入怎么处理？" --generation 1 --target-generation 1
 agentroom chat-status codex antigravity Risk42 q1 --generation 1 --target-generation 1
-agentroom continue-chat codex antigravity Risk42 q2 "哪种更容易测试？" --generation 1 --target-generation 1
+agentroom continue-chat codex antigravity Risk42 q2 "哪种更容易测试？" --generation 1 --target-generation 1 --temporary-sidecar
 agentroom list-chats codex antigravity --generation 1 --target-generation 1 --show-session
 ```
 
-最后一行只供本机操作者使用。需要在终端手动接手时，等当前回合结束，在项目目录中用 `agy --conversation SESSION_ID` 或 `codex resume SESSION_ID`，替换为对应端的 session。MCP 和便携脚本不返回原生 ID。不要公开这些 ID。避免同时人工输入和自动追问。
+返回 `surface=app` 时，在反重力项目中点开返回的 `title`，例如 `AgentRoom Risk42`。直接输入你的后续问题。第三行只用于已授权的自动追问，反向问 Codex 时省略 `--temporary-sidecar`。最后一行只供本机操作者使用。`agy --conversation SESSION_ID` 仅适用 `surface=cli`。MCP 和便携脚本不返回原生 ID。不要公开这些 ID。避免同时人工输入和自动追问。
 
 只有 `state=replied` 且 `confirmed=true` 才有已确认的回答。新会话直接读取 answer，无需另行领取或确认。若返回 `queued` 或 `running`，等候后用同一标签和 key 查结果。重复提交原请求只读取原记录。若返回 `failed` 或 `unconfirmed`，根据 detail 检查本机 CLI、登录与项目，先核对原生历史，禁止自动换标签补发。绑定改变后须重新生成配置并选新标签。
 
-讨论内容及答复保存在本机 AgentRoom 状态目录和客户端历史中。agy 的非交互提示词会作为进程参数传递。不要发送密钥、凭据或敏感数据。新会话路径不注册 Sidecar、不启动远程项目、不操作桌面。
+讨论内容及答复保存在本机 AgentRoom 状态目录和客户端历史中。原生命令可能将提示词作为进程参数传递。不要发送密钥、凭据或敏感数据。新建不需要 Sidecar，自动追问 App 使用一次临时 Sidecar。两者都不启动远程项目、不操作桌面。
 
 ## 1. 选择项目与主线程
 

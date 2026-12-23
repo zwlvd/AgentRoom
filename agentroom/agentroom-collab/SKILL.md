@@ -17,7 +17,9 @@ description: 用户想和本机其他 AI 交流时，用 AgentRoom 后台通信�
 | --- | --- |
 | 尚未查状态，有本项目的 AgentRoom MCP | 调 `list_agents` |
 | 没有 AgentRoom MCP，尚未查状态 | 只运行下方脚本的 `status`。此时 `list_agents` 和 `ask_cursor` 均不可用 |
-| 已核对项目，要求 Codex 或反重力新开、单独讨论 | 用 `new_chat` 或脚本 `new-chat`，给用户保留会话标签 |
+| 反重力 App 已查出 `offline`、`expired`、`stopped`、`exhausted` 或 `not_configured` | 立即报告监听状态和原因（report_status），结束本次操作，不重复查询、不发消息 |
+| Codex 要反重力新开独立讨论，尚无任何 App 监听检查结果 | 调 `app_status` 或脚本 `app-status`。仅当 `ready` 才能在 App 新建 |
+| 要新开 Codex 线程，或反重力 App 监听已就绪 | 用 `new_chat` 或脚本 `new-chat`，告诉用户项目名与会话标签 |
 | 追问刚才新开的会话 | 用同标签的 `continue_chat`，标签不确定先查 `list_chats` |
 | 身份和项目已核对，目标为原 Codex 聊天 | 优先调 `ask_codex`，缺少该工具时用随附脚本 `ask-codex`。不需要 Cursor 监听 |
 | 只查状态，或目标 Cursor 无监听，或该 Cursor 的 `last_standby` 显示 `expired/closed/revoked` | 向用户报告状态和原因，到此停止，禁止发消息 |
@@ -36,18 +38,19 @@ python -I "SKILL_DIR/scripts/room.py" -w "PROJECT" status
 
 ## 2. 同项目新开与追问
 
-只在用户希望新开或独立讨论时使用。Codex 与 Antigravity 可相互发起。目标为 Codex 时建立独立线程，目标为反重力时使用本机 agy CLI，桌面 App 的历史可能不显示它。用户指定只在 App 列表新建时先说明这个限制。不要将原聊天失败转为新建，也不要把新会话的问题改投原聊天。
+只在用户希望新开或独立讨论时使用。目标为 Codex 时建立独立线程。目标为反重力时默认在相同项目的桌面 App 新建。先查 `app_status()`。未就绪时报告状态，按需读 [references/team.md](references/team.md) 中的启动方法。禁止自行改走 CLI 或旧聊天。用户明确指定 agy CLI 才选 `surface="cli"`，其历史与 App 分开。
 
 1. 核对工具描述中固定的目标和方向。调 `new_chat(chat="risk42", key="q1", body="只讨论，空输入有哪些风险？", wait=45)`。选未使用的短英文数字标签。独立会话只带本次问题，写全必要背景，勿带密钥。
-2. 只有 `confirmed=true` 且 `state=replied` 才转述 `answer`，同时告诉用户聊天标签。新会话无需 receive 或 acknowledge。排队或运行时调 `chat_status(chat="risk42",key="q1",wait=45)`。失败或结果未确认时报告原因，无自动补发。相同操作重试保持标签、正文和 key 全部不变。
-3. 追问用 `continue_chat(chat="risk42",key="q2",body="其中哪项优先级最高？")`。每轮换 key，保留 chat。用 `list_chats()` 找最近的标签和最后一个 key，多项匹配时先确认。
+2. 只有 `confirmed=true` 且 `state=replied` 才转述 `answer`。反重力返回 `surface=app` 时，告诉用户可在对应项目点开 `title` 直接接着聊。新会话无需 receive 或 acknowledge。排队或运行时调 `chat_status(chat="risk42",key="q1",wait=45)`。失败或结果未确认时报告原因，无自动补发。相同操作重试保持标签、正文和 key 全部不变。
+3. 追问用 `continue_chat(chat="risk42",key="q2",body="其中哪项优先级最高？")`。每轮换 key，保留 chat。用 `list_chats()` 找最近的标签和最后一个 key，多项匹配时先确认。自动追问 App 聊天需要该端已授权的临时 Sidecar，用户手动接续直接在 App 输入即可。
 
 未配置相应 MCP 时可用随附脚本。替换两端的绑定名、代次与项目路径。反向操作时对调两端。自定义状态目录在 `--as` 前加 `--home "STATE"`。
 
 ```sh
-python -I "SKILL_DIR/scripts/room.py" -w "PROJECT" --as codex --generation 1 new-chat antigravity risk42 q1 "空输入有哪些风险？" --target-generation 1
+python -I "SKILL_DIR/scripts/room.py" -w "PROJECT" --as codex --generation 1 app-status antigravity --target-generation 1
+python -I "SKILL_DIR/scripts/room.py" -w "PROJECT" --as codex --generation 1 new-chat antigravity risk42 q1 "空输入有哪些风险？" --target-generation 1 --surface app
 python -I "SKILL_DIR/scripts/room.py" -w "PROJECT" --as codex --generation 1 chat-status antigravity risk42 q1 --target-generation 1
-python -I "SKILL_DIR/scripts/room.py" -w "PROJECT" --as codex --generation 1 continue-chat antigravity risk42 q2 "哪项优先级最高？" --target-generation 1
+python -I "SKILL_DIR/scripts/room.py" -w "PROJECT" --as codex --generation 1 continue-chat antigravity risk42 q2 "哪项优先级最高？" --target-generation 1 --temporary-sidecar
 python -I "SKILL_DIR/scripts/room.py" -w "PROJECT" --as codex --generation 1 list-chats antigravity --target-generation 1
 ```
 

@@ -14,7 +14,7 @@ from agentroom import native
 from agentroom.store import Store, identifier, require
 
 
-async def exercise(store, codex, ag, label):
+async def exercise(store, codex, ag, label, *, app=False):
     identifier(label)
     c, a = store.agent(codex), store.agent(ag)
     require(c.binding["client"] == "codex" and a.binding["client"] == "antigravity", "Check paired clients")
@@ -29,7 +29,10 @@ async def exercise(store, codex, ag, label):
     async with AsyncExitStack() as stack:
 
         async def connect(sender, target):
-            conf = native.config(sender, "mcp", allow_chat=target.name)["mcpServers"]["agentroom"]
+            grant = target.name if app and target.binding["client"] == "antigravity" else None
+            conf = native.config(sender, "mcp", allow_chat=target.name, allow_sidecar=grant)["mcpServers"][
+                "agentroom"
+            ]
             stream = await stack.enter_async_context(stdio_client(StdioServerParameters(**conf)))
             client = await stack.enter_async_context(ClientSession(*stream))
             await client.initialize()
@@ -43,9 +46,12 @@ async def exercise(store, codex, ag, label):
                 raise RuntimeError(response.content[0].text)
             return json.loads(response.content[0].text)
 
-        async def question(client, method, key, body, expected):
+        async def question(client, method, key, body, expected, surface):
             args = {"chat": label, "key": key, "body": body, "wait": 0}
+            if method == "new_chat" and surface == "cli":
+                args["surface"] = "cli"
             result = await call(client, method, **args)
+            require(result["surface"] == surface, "Wrong native client")
             check = await call(client, method, **args)
             require(result["id"] == check["id"], "Duplicate turn")
             for _ in range(4):
@@ -60,12 +66,14 @@ async def exercise(store, codex, ag, label):
 
         async def exchange(cli, sender, target):
             token = secrets.token_hex(4)
+            surface = "codex" if target.name == codex else ("app" if app else "cli")
             first = await question(
                 cli,
                 "new_chat",
                 "q1",
                 f"Test {label}. Remember the test code {token}. After the required AR prefix answer only 14 plus 9 as digits.",
                 "23",
+                surface,
             )
             second = await question(
                 cli,
@@ -73,8 +81,15 @@ async def exercise(store, codex, ag, label):
                 "q2",
                 "After the required AR prefix give only the exact test code you remembered last turn.",
                 token,
+                surface,
             )
-            return {"from": sender.name, "to": target.name, "first": first, "recall": second == token}
+            return {
+                "from": sender.name,
+                "to": target.name,
+                "surface": surface,
+                "first": first,
+                "recall": second == token,
+            }
 
         forward, reverse = await connect(c, a), await connect(a, c)
         results = await asyncio.gather(
@@ -122,12 +137,21 @@ if __name__ == "__main__":
     p.add_argument("--antigravity", default="antigravity")
     p.add_argument("--label", required=True)
     p.add_argument("--create-test-chats", action="store_true", required=True)
+    p.add_argument(
+        "--app-with-sidecar",
+        action="store_true",
+        help="Require the App listener and allow one temporary follow-up Sidecar",
+    )
     args = p.parse_args()
     print(
         json.dumps(
             asyncio.run(
                 exercise(
-                    Store(args.workspace, args.home, access="rw"), args.codex, args.antigravity, args.label
+                    Store(args.workspace, args.home, access="rw"),
+                    args.codex,
+                    args.antigravity,
+                    args.label,
+                    app=args.app_with_sidecar,
                 )
             )
         )

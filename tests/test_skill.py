@@ -10,6 +10,7 @@ import uuid
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 from agentroom import native, skill, standby
 from agentroom.store import RoomError, Store
@@ -17,7 +18,8 @@ from agentroom.store import RoomError, Store
 
 class SkillTests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(dir=Path.cwd())
+        # Install outside the checkout so file watchers cannot index a half-written skill.
+        tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.base = Path(tmp.name)
         self.root = self.base / "项目 #1"
@@ -72,6 +74,20 @@ class SkillTests(unittest.TestCase):
         self.assertEqual((Path(upgraded["backup"]) / "SKILL.md").read_text(encoding="utf-8"), "local edit")
         self.assertEqual(skill.package(self.parent)["status"], "unchanged")
 
+    def test_install_retries_only_transient_windows_rename_failure(self):
+        source = Mock()
+        error = PermissionError("temporarily locked")
+        error.winerror = 5
+        source.rename.side_effect = [error, self.install]
+        with patch.object(skill.time, "sleep") as wait:
+            self.assertEqual(skill._rename(source, self.install), self.install)
+            wait.assert_called_once()
+        self.install.mkdir(parents=True)
+        source.rename.side_effect = error
+        with self.assertRaises(PermissionError):
+            skill._rename(source, self.install)
+        self.assertEqual(source.rename.call_count, 3)
+
     def test_zip_can_exchange_and_acknowledge_messages_without_pip(self):
         archive = self.base / "agentroom.zip"
         skill.package(archive=archive)
@@ -125,9 +141,31 @@ class SkillTests(unittest.TestCase):
         standby.start(cu, "review", "lead", ttl=60, rounds=2, window=15)
         return s.agent("lead"), cu
 
-    def test_standalone_chat_tools_read_pinned_results_without_relaunching(self):
-        from unittest.mock import patch
+    def test_app_skill_reports_readiness_and_reserves_without_a_cli_fallback(self):
+        from agentroom import app_chats, chats
 
+        skill.package(self.parent)
+        s = Store(self.root, self.home)
+        s.bind("cd", "codex", str(uuid.uuid4()))
+        s.bind("ag", "antigravity", str(uuid.uuid4()), str(uuid.uuid4()))
+        who = ("--as", "cd", "--generation", "1")
+        target = ("--target-generation", "1")
+        status = (*who, "app-status", "ag", *target)
+        self.assertEqual(self.cli(*status)["state"], "not_configured")
+        command = (*who, "new-chat", "ag", "topic", "q1", "Question", *target, "--wait", "0")
+        self.cli(*command, error="not_configured")
+        with s.tx() as db:
+            chats._tables(db)
+        app_chats._register(s.agent("cd"), s.agent("ag"), 120, 2)
+        self.assertEqual(self.cli(*status)["state"], "ready")
+        first = self.cli(*command)
+        self.assertEqual((first["surface"], first["title"]), ("app", "AgentRoom topic"))
+        self.assertEqual(self.cli(*command)["id"], first["id"])
+        self.assertEqual(self.cli(*status)["remaining"], 1)
+        self.cli("--as", "ag", "--generation", "1", "app-stop", "cd", "--sender-generation", "1")
+        self.assertEqual(self.cli(*status)["state"], "stopped")
+
+    def test_standalone_chat_tools_read_pinned_results_without_relaunching(self):
         from agentroom import chats
 
         skill.package(self.parent)

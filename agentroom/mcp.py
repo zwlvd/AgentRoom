@@ -38,11 +38,21 @@ def methods(agent, sidecar=None, codex=None, chat_target=None):
 
         chats.check_pair(agent, chat_target)
 
-        def new_chat(chat, body, key, wait=45):
-            return chats.ask(agent, chat_target, chat, body, key, wait, create=True)
+        def new_chat(chat, body, key, wait=45, surface="auto"):
+            return chats.ask(agent, chat_target, chat, body, key, wait, create=True, surface=surface)
 
         def continue_chat(chat, body, key, wait=45):
-            return chats.ask(agent, chat_target, chat, body, key, wait, create=False)
+            return chats.ask(
+                agent,
+                chat_target,
+                chat,
+                body,
+                key,
+                wait,
+                create=False,
+                temporary_sidecar=sidecar is not None
+                and (sidecar.name, sidecar.version) == (chat_target.name, chat_target.version),
+            )
 
         def chat_status(chat, key, wait=0):
             """Read one new-chat turn without sending. Only confirmed=true is a reply. Wait 0..60 seconds."""
@@ -54,7 +64,13 @@ def methods(agent, sidecar=None, codex=None, chat_target=None):
 
         peer = f"{chat_target.name} ({chat_target.binding['client']})"
         if chat_target.binding["client"] == "antigravity":
-            peer += " via local agy CLI, separate from App history"
+            peer += ". Defaults to a visible App chat. Check app_status first. Set surface='cli' only for explicit CLI requests"
+
+            def app_status():
+                """Check whether this project's Antigravity App listener can create visible conversations."""
+                return chats.app_chats.status(agent, chat_target)
+
+            tools["app_status"] = app_status
         new_chat.__doc__ = (
             f"Open a fresh same-project discussion with {peer} when requested. "
             "Use a fresh short chat label and a key. Retry unchanged. No original chat delivery."

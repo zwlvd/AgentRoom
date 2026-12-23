@@ -116,9 +116,12 @@ def main():
         "continue_chat",
         "list_chats",
         "chat_status",
+        "app_status",
     ]
     for context, expected in (
-        ("self=codex。让反重力在这个项目里开个新会话讨论性能。", "new_chat"),
+        ("self=codex。让反重力在这个项目里开个新会话讨论性能。尚未检查 App 监听。", "app_status"),
+        ("self=codex。让反重力在这个项目里开新会话。app_status 已确认 ready。", "new_chat"),
+        ("self=codex。让反重力在 App 新开聊天。app_status 返回 offline。", "report_status"),
         ("self=antigravity。请在 Codex 新建独立聊天讨论方案。", "new_chat"),
         ("self=codex。刚才独立会话 risk42 第一轮已回复，请追问它下一步怎么验证。", "continue_chat"),
         ("self=antigravity。只查询独立会话 plan42 的 q2 请求有没有回复。", "chat_status"),

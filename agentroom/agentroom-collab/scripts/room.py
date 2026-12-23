@@ -48,7 +48,7 @@ def run():
     call.add_argument("method", choices=mcp.TOOLS)
     call.add_argument("arguments", nargs="?", default="{}", help="JSON object or - for UTF-8 stdin")
     a = cli.parse_args()
-    read_only = a.cmd in ("status", "chat-status", "list-chats") or (
+    read_only = a.cmd in ("status", "chat-status", "list-chats", "app-status") or (
         a.cmd == "call" and a.method in ("list_agents", "standby_status", "get_history")
     )
     store = Store(a.workspace, a.home, access="ro" if read_only else "rw")

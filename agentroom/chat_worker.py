@@ -9,5 +9,11 @@ if __name__ == "__main__":
     from agentroom.chats import work
     from agentroom.store import Store
 
-    workspace, home, job = sys.argv[1:]
-    work(Store(workspace, home, access="rw"), job)
+    workspace, home, job, *rest = sys.argv[1:]
+    store = Store(workspace, home, access="rw")
+    if rest:
+        from agentroom.sidecar import app_child
+
+        app_child(store, job, *rest)
+    else:
+        work(store, job)

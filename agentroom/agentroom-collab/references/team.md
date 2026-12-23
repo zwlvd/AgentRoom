@@ -1,5 +1,17 @@
 # 协作分支
 
+## 启动反重力 App 新会话监听
+
+仅在用户要求设置此功能时，在反重力 App 已配对的源聊天里，从配对根目录使用客户端的 Shell 运行一次下列命令。替换技能目录、项目、两端名称及版本，使用自定义状态目录时在 `--as` 前加上 `--home "STATE"`。需要本机 App 的 agentapi，普通终端、CLI 会话和 Sidecar 无法代替。若终端沙箱阻止连接本机服务，请按客户端正常流程为该命令申请权限。不要修改安全设置。
+
+```sh
+python -I "SKILL_DIR/scripts/room.py" -w "PROJECT" --as antigravity --generation 1 app-listen codex --sender-generation 1 --ttl 28800 --budget 25
+```
+
+设置 Shell 的 `WaitMsBeforeAsync=1000` 转为后台。启动会创建一个无业务内容的 `AgentRoom Ready` 验证会话。通过 `app-status` 核实 ready 后即可结束本轮，不用持续轮询。监听到期、预算用尽、终端退出或应用重启后需要重新启动。用 `app-stop codex --sender-generation 1` 主动停止。已创建的会话仍可手动使用。
+
+主动追问反重力 App 会临时改写用户级 Sidecar 注册，仅在用户已授权时使用 `--temporary-sidecar`。新建不需要此参数。向 Codex 发送或追问时省略此参数及 `--surface app`。
+
 ## 普通收发和多人复核
 
 - 双向原会话优先使用已授权的专用 MCP。Antigravity 发起用 `ask_codex`，Codex 发起用 `ask_antigravity`，参数均为 `topic, body, key, wait=45`。后者会临时注册 Antigravity Sidecar，只在允许时使用。各自的 `confirmed=true`、`state=replied` 和 `answer` 对应自己的问题，展示后确认 `reply_delivery`。不要另调 `receive` 领取同一答案。不要用对方的身份发问。
