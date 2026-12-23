@@ -39,6 +39,7 @@ def _rounds(db, actor):
                 "topic": r["topic"],
                 "key": r["key"],
                 "sender": r["sender"],
+                "unread": False,
                 "targets": [],
                 "states": {},
                 "events": [
@@ -57,6 +58,8 @@ def _rounds(db, actor):
             status = "issue"
             card["events"].append(event(who, "unavailable", r["blocked"], r["created"]))
         elif state == "replied" and r["answer"] is not None:
+            if r["sender"] == actor.name and r["shown"] is None:
+                card["unread"] = True
             signal = r.get("signal")
             status = "done"
             if signal and not r.get("continued_by"):
@@ -90,9 +93,11 @@ def _other_chats(db, actor, tables):
     if "discussion_peers" in tables:
         exclude = "AND NOT EXISTS(SELECT 1 FROM discussion_peers p WHERE p.delivery=d.id)"
     for row in db.execute(
-        """SELECT m.topic,m.body,m.created,m.request_key,d.target,d.state,r.body AS answer,r.created AS ended
+        """SELECT m.topic,m.body,m.created,m.request_key,d.target,d.state,r.body AS answer,r.created AS ended,
+                  (d.state='replied' AND a.id IS NOT NULL AND a.shown IS NULL) AS unread
            FROM messages m JOIN deliveries d ON d.seq=m.seq
            LEFT JOIN messages r ON r.seq=d.answer AND r.parent=m.seq AND r.kind='reply'
+           LEFT JOIN deliveries a ON a.seq=r.seq AND a.target=m.sender AND a.generation=m.generation
            WHERE m.sender=? AND m.generation=? AND m.kind='request' AND m.task IS NULL """
         + exclude
         + " ORDER BY m.seq DESC LIMIT ?",
@@ -135,6 +140,7 @@ def _single(actor, row, title, kind):
         "topic": title,
         "key": row["request_key"],
         "sender": actor.name,
+        "unread": bool(dict(row).get("unread")),
         "targets": [row["target"]],
         "states": {row["target"]: status},
         "events": events,

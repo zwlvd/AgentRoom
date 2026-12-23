@@ -1,5 +1,17 @@
 # 配对与使用
 
+## Windows 本机总览
+
+1. 在 Windows x64 上完整解压 `AgentRoom-0.12.0-Windows-x64.zip`，保留 exe 旁边的文件和目录。双击 `AgentRoom.exe`。可以给它创建桌面快捷方式，重复打开会回到原窗口。软件使用系统 .NET Framework 4.8 和 [Microsoft Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)。已内置独立 Python 运行环境。
+2. 首次启动会查看默认状态目录（`AGENTROOM_HOME` 或 `~/.agentroom`）。新版初始化的项目可自动发现。自定义的状态目录点「查找旧库」添加。旧版只记录过路径哈希时，点「登记目录」选择原项目根目录，程序按路径匹配。
+3. 「登记目录」仅在本机添加一条路径，不配对、不授予工具权限。程序不会扫描整块磁盘、读取未配对项目的文件或导入其他客户端的私有聊天。未配对项目提供引导语，完成配对后再刷新。
+4. 蓝点表示面板未读。琥珀色数字表示有问题等待确认，查看不会消除。每个项目按所选身份展示最近 80 轮，默认优先 Codex，右上角可切换查看视角。视角变化只影响显示。换绑后需要重新选择身份。
+5. 按 Ctrl+K 跨项目搜索，按上下键选择，回车打开。鼠标悬停在项目名可以预览最近的交流。面板可见时每 5 秒更新，也可以手动刷新。
+
+目录保存在 `%LOCALAPPDATA%\AgentRoom\catalog.json`，内容为项目名、路径和自定义状态目录。窗口使用单独的 WebView2 本机数据目录存放界面偏好及已浏览标记。消息仍来自原状态库。请不要分享个人目录文件或真实聊天截图。
+
+源码构建使用 `python windows/build.py`。脚本首次下载并校验固定版本的 [WebView2 SDK](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3537.50) 和 [Python Windows 嵌入包](https://www.python.org/downloads/release/python-31311/)，用本机 .NET Framework 编译器生成 `app/AgentRoom.exe` 与 `dist/0.12.0/` 下的便携包。运行 `app/AgentRoom.exe --check` 可在透明窗口验证启动并退出，自检文件只包含版本、计数和状态。
+
 ## 安装协作 Skill
 
 Python 3.11+。在源码目录使用 `python -m agentroom`，已安装 wheel 时也可直接用 `agentroom`。下面三条命令分别用于个人安装、指定技能目录、导出便携包，任选一种。

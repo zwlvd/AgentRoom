@@ -65,6 +65,14 @@ class Store:
         with self.tx(init=True) as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(Path(__file__).with_name("schema.sql").read_text(encoding="utf-8"))
+        # Only the initializer records the path. Read-only consumers never modify older rooms.
+        marker = folder / "workspace.txt"
+        try:
+            with marker.open("x", encoding="utf-8") as stream:
+                stream.write(str(self.root))
+        except OSError:
+            # Discovery is optional and must never prevent message delivery.
+            pass
 
     @contextmanager
     def tx(self, init=False, write=True):

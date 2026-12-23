@@ -29,3 +29,13 @@ jobs:
       - run: python -m tests.sdk_interop
       - run: python -m build
       - run: python -m tests.check_wheel dist
+      - name: Package Windows desktop
+        if: runner.os == 'Windows' && matrix.python == '3.13'
+        run: python windows/build.py
+      - name: Save Windows package
+        if: runner.os == 'Windows' && matrix.python == '3.13'
+        uses: actions/upload-artifact@v7
+        with:
+          name: AgentRoom-Windows-x64
+          path: dist/*/AgentRoom-*-Windows-x64.zip
+          if-no-files-found: error

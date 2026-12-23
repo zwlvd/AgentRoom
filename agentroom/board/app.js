@@ -171,8 +171,10 @@ function matches(group) {
  return (!person||group.people.includes(person))&&(!term||[group.title,...names,...group.history.map(e=>e.text)].some(v=>String(v).toLowerCase().includes(term)));
 }
 function render() {
+ if (document.body.classList.contains("desktop") && desk.globalView()) return;
  const groups=groupItems(data.items);
  sidebar(groups);
+ if (document.body.classList.contains("desktop")) desk.projectHeader();
  constellation(groups);
  let list=groups.filter(matches);
  if(page==="input")list=list.filter(g=>["input","issue"].includes(g.status));
@@ -195,7 +197,7 @@ function render() {
    html+='</div>';
  }
  $("content").innerHTML=html;
- $("footnote").textContent=(data.demo?"演示数据 · 不连接真实会话":live?"仅在此页面可见时自动更新":"本地快照")+"   /   "+new Date(data.generated*1000).toLocaleString("zh-CN",{hour12:false})+"   /   最近 80 轮";
+ $("footnote").textContent=(data.demo?"演示数据 · 不连接真实会话":live||document.body.classList.contains("desktop")?"仅在此页面可见时自动更新":"本地快照")+"   /   "+new Date(data.generated*1000).toLocaleString("zh-CN",{hour12:false})+"   /   最近 80 轮";
  if(active)openThread(active,true);
 }
 function openThread(title,refresh=false) {
@@ -221,6 +223,7 @@ function openThread(title,refresh=false) {
  box.dataset.revision=String(g.history[0].time)+"|"+g.status+"|"+g.history.length;
  box.innerHTML=pane;
  if(!box.open)box.showModal();
+ if(document.body.classList.contains("desktop")) desk.seen(g);
  const chat=box.querySelector(".chat");
  chat.scrollTop=refresh?previous||0:chat.scrollHeight;
 }
@@ -237,6 +240,7 @@ async function copyThread(button) {
 document.addEventListener("click",e=>{
  const b=e.target.closest("button");
  if(!b)return;
+ if(document.body.classList.contains("desktop")&&desk.click(b))return;
  const d=b.dataset;
  if(d.page){page=d.page;person="";term="";$("query").value="";scope="all";window.scrollTo(0,0)}
  else if("person" in d){person=person===d.person?"":d.person;page="home";scope="all"}
@@ -253,12 +257,13 @@ $("detail").addEventListener("cancel",()=>{active=null});
 $("detail").addEventListener("click",e=>{if(e.target===$("detail")&&e.clientX<$("detail").getBoundingClientRect().left)closeThread()});
 $("query").addEventListener("input",e=>{term=e.target.value.trim().toLowerCase();scope="all";render()});
 document.addEventListener("keydown",e=>{
+ if(document.body.classList.contains("desktop")&&desk.key(e))return;
  if(active)return;
  if(e.key==="/"&&document.activeElement!==$("query")){e.preventDefault();$("query").focus()}
  if(e.key==="Escape"){term="";$("query").value="";$("query").blur();render()}
 });
 $("glass").innerHTML=icon("search",17);
-render();
+if(!document.body.classList.contains("desktop"))render();
 async function refresh(){
  if(document.hidden)return;
  try {

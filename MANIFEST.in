@@ -1,6 +1,8 @@
 include README.md
 recursive-include docs *.md
 include docs/agentroom-board.png
+include docs/agentroom-desktop.png
+recursive-include windows *.py *.cs *.manifest
 recursive-include tests *.py *.cjs
 include agentroom/schema.sql
 include agentroom/desktop/guard.js

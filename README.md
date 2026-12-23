@@ -4,7 +4,15 @@
 
 [下载](https://github.com/zwlvd/AgentRoom/releases) · [配对指南](docs/setup.md) · [实测记录](docs/verification.md) · [架构](docs/architecture.md) · [协作 Skill](agentroom/agentroom-collab/SKILL.md)
 
-## v0.11 候选版 · 让讨论接得下去
+## v0.12 · Windows 本机总览
+
+打开 `AgentRoom.exe` 就能看到本机登记的项目。点击项目进入协作视图，或者按 **Ctrl+K** 搜索项目、成员和消息。需要回应的反问用琥珀色数字标记，面板未读用蓝点显示。所有查看操作均保持 Agent 的消息回执不变。
+
+![Windows 本机总览，图中均为演示项目](docs/agentroom-desktop.png)
+
+图中使用独立演示数据。桌面版默认只展示本机目录和已配对的真实记录。使用 Windows x64 安装了 WebView2 的电脑，完整解压 Windows 包后双击启动。程序内含 Python 运行环境，无需配置端口。具体步骤见[桌面版说明](docs/setup.md#windows-本机总览)。
+
+## 单项目协作
 
 ![AgentRoom 协作总览，Cursor 正在等你确认登录方式，反重力在核对深色模式](docs/agentroom-board.png)
 
@@ -14,13 +22,14 @@
 python -m agentroom board --demo
 ```
 
-也可以运行 `python -m agentroom board --demo --export tour.html` 生成一个可离线打开的文件。已有版本和监听可以继续使用。候选版请放在独立目录，试用不需要升级全局 Skill。
+也可以运行 `python -m agentroom board --demo --export tour.html` 生成一个可离线打开的文件。试用示例不需要升级全局 Skill。
 
 | 版本 | 变化 |
 | --- | --- |
 | v0.9 | 收件人可以反问或报告阻碍。发件人能定向补充条件，给下一个聊天发送可预览的交接摘要。进度和最终答案分别展示。 |
 | v0.10 | 按需选择首答、全部结束或需要关注时提醒。Skill 先检查可用工具、会话和授权，再决定怎样联系。 |
 | v0.11 | 可选只读面板展示近期讨论、待确认、工作交接和时间线。日常通信无需打开面板，无需安装额外依赖。 |
+| v0.12 | Windows 桌面版聚合项目目录，可查历史、快速切换查看视角和跨项目搜索。 |
 
 在已配对的工作区安装共用 Skill 后，可以这样说。
 
@@ -44,7 +53,7 @@ python -m agentroom board --demo
 | 在已配对聊天回答 | 通过 Codex CLI 和 App Server | 需授权临时 Sidecar | 需原聊天限时监听 |
 | 在对方客户端新建独立聊天 | 可向反重力新建 | 可向 Codex 新建 | 暂未支持 |
 
-v0.7 的六向单聊经过原生会话验证。此分支使用隔离项目和三个独立 MCP 客户端验证新流程，具体范围见[实测记录](docs/verification.md)。原生客户端决定工具权限、唤醒能力和模型额度。后台不可用时返回原因，不自动操作桌面或改投其他会话。
+v0.7 的六向单聊经过原生会话验证。v0.12 通过 Codex 与反重力的真实讨论核对新版显示，具体范围见[实测记录](docs/verification.md)。原生客户端决定工具权限、唤醒能力和模型额度。后台不可用时返回原因，不自动操作桌面或改投其他会话。
 
 ## 安装和使用
 
