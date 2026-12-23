@@ -37,6 +37,7 @@ def peers(db):
                         "mode",
                         "topic",
                         "sender",
+                        "senders",
                         "expires",
                         "budget",
                         "sent",

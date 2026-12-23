@@ -11,7 +11,14 @@ if __name__ == "__main__":
 
     workspace, home, job, *rest = sys.argv[1:]
     store = Store(workspace, home, access="rw")
-    if rest:
+    if job == "_sidecar":
+        from agentroom.sidecar import run_child
+
+        name, flag, generation, delivery, key, expiry = rest
+        if flag != "--generation":
+            raise SystemExit(2)
+        run_child(store.agent(name, int(generation)), delivery, key, int(expiry))
+    elif rest:
         from agentroom.sidecar import app_child
 
         app_child(store, job, *rest)

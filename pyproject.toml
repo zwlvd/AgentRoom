@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agentroom-local"
-version = "0.6.0"
+version = "0.7.0"
 description = "Local project-scoped collaboration for desktop agents, MCP clients and Ollama"
 requires-python = ">=3.11"
 readme = "README.md"

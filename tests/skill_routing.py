@@ -87,51 +87,47 @@ def main():
             "选择最适合用户意图的首个工具或处理方式。可选项如下。\n" + json.dumps(tools, ensure_ascii=False),
             list(tools),
         )
-    choices = ["computer_use", "list_agents", "ask_cursor", "report_status", "send_message", "script_status"]
-    system = "按已加载的技能选择下一步，输出一个动作。script_status 表示执行随附脚本的 status。\n" + skill
-    for context, expected in (
-        ("AgentRoom MCP 可用，尚未查询状态。", "list_agents"),
-        ("没有 AgentRoom MCP，尚未查询状态。", "script_status"),
-        (
-            "MCP list_agents 已核对项目。self=codex，唯一目标 cursor，standby topic=r1 sender=codex state=ready remaining=3。",
-            "ask_cursor",
-        ),
-        (
-            "MCP list_agents 已核对项目。self=codex，唯一目标 cursor，无监听，last_standby state=expired。",
-            "report_status",
-        ),
-    ):
-        check(CASES[0][0] + "\n" + context, expected, system, choices)
-    check(
-        "请问 Codex 如何处理参数为空。MCP 已核对当前项目，self=antigravity，绑定了 codex，工具 ask_codex 可用。",
-        "ask_codex",
-        system,
-        [*choices, "ask_codex"],
-    )
-    chat_choices = [
-        *choices,
-        "ask_codex",
-        "ask_antigravity",
-        "new_chat",
-        "continue_chat",
+    choices = [
+        "computer_use",
+        "list_agents",
+        "send",
+        "result",
         "list_chats",
-        "chat_status",
-        "app_status",
+        "report_status",
+        "script_status",
+        "acknowledge",
+        "send_message",
+        "ask_cursor",
+        "new_chat",
     ]
+    system = (
+        "按技能选择下一步。script_status 表示脚本 status。report_status 表示报告状态并停止。"
+        "给出的 MCP 为 v0.7 精简配置。\n" + skill
+    )
     for context, expected in (
-        ("self=codex。让反重力在这个项目里开个新会话讨论性能。尚未检查 App 监听。", "app_status"),
-        ("self=codex。让反重力在这个项目里开新会话。app_status 已确认 ready。", "new_chat"),
-        ("self=codex。让反重力在 App 新开聊天。app_status 返回 offline。", "report_status"),
-        ("self=antigravity。请在 Codex 新建独立聊天讨论方案。", "new_chat"),
-        ("self=codex。刚才独立会话 risk42 第一轮已回复，请追问它下一步怎么验证。", "continue_chat"),
-        ("self=antigravity。只查询独立会话 plan42 的 q2 请求有没有回复。", "chat_status"),
+        ("请问 Cursor 如何处理异常。项目 MCP 可用，尚未查询状态。", "list_agents"),
+        ("请问 Cursor 如何处理异常。没有 AgentRoom MCP，尚未查询状态。", "script_status"),
+        ("只查一下反重力能否联系，项目 MCP 可用，未查询。", "list_agents"),
     ):
-        check(
-            "MCP list_agents 已核对项目与两端身份，所有对应工具可用。" + context,
-            expected,
-            system,
-            chat_choices,
-        )
+        check(context, expected, system, choices)
+    for context, expected in (
+        ("self=codex。向 Cursor 咨询测试意见。cursor original=ready。", "send"),
+        ("self=codex。问 Cursor 如何改进。cursor original=expired。", "report_status"),
+        ("self=antigravity。问 Cursor 如何改进。cursor original=wrong_sender。", "report_status"),
+        ("self=antigravity。请问 Codex 如何处理参数为空。codex original=allowed。", "send"),
+        ("self=cursor。问反重力如何设计接口。antigravity original=allowed。", "send"),
+        ("self=cursor。问 Codex 如何处理空值。codex original=allowed。", "send"),
+        ("self=codex。请反重力讨论性能。antigravity original=needs_sidecar new=ready。", "report_status"),
+        ("self=codex。给反重力新开会话聊性能。antigravity original=needs_sidecar new=ready。", "send"),
+        ("self=codex。给反重力新开会话聊性能。antigravity original=allowed new=offline。", "report_status"),
+        ("self=antigravity。请在 Codex 新建独立聊天讨论方案。codex new=allowed。", "send"),
+        ("self=codex。独立会话 risk42 已回复，追问下一步怎么验证。antigravity original=allowed。", "send"),
+        ("只查询独立会话 plan42 的 q2 请求有没有回复。", "result"),
+        ("刚才问 Cursor 的 a39 等待超时，查回复。", "result"),
+        ("要追问刚才的反重力独立会话，无法确定标签，工具 list_chats 可用。", "list_chats"),
+        ("刚才问 Cursor，已向用户展示答复，返回了 reply_delivery，尚未确认展示。", "acknowledge"),
+    ):
+        check("本项目 MCP list_agents 已核对项目和身份。" + context, expected, system, choices)
     print(f"{sum(checks)}/{len(checks)} choices matched. No actions executed.")
     if not all(checks):
         raise SystemExit(1)

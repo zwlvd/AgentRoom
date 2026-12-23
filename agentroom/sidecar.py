@@ -98,8 +98,6 @@ def temporary_registration(directory, key, manifest):
 
 def host_once(agent, delivery, timeout=45):
     """Register one expiring job and remove its global registration before waiting for the answer."""
-    from .native import command
-
     require(agent.binding["client"] == "antigravity", "An Antigravity binding is required")
     try:
         uuid.UUID(agent.binding["instance"])
@@ -118,7 +116,15 @@ def host_once(agent, delivery, timeout=45):
         )
     key = "agentroom-" + uid()
     report = agent.store.path.parent / (key + ".json")
-    cmd = command(agent.store)
+    cmd = [
+        sys.executable,
+        "-I",
+        "-X",
+        "utf8",
+        str(Path(__file__).with_name("chat_worker.py")),
+        str(agent.store.root),
+        str(agent.store.home),
+    ]
     if os.name == "nt":
         cmd[0] = str(Path(cmd[0]).with_name("pythonw.exe"))
         require(Path(cmd[0]).is_file(), "pythonw.exe missing. Cannot guarantee background execution")

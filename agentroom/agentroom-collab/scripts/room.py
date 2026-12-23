@@ -20,7 +20,7 @@ def runtime():
 
 def run():
     runtime()
-    from agentroom import chats, mcp
+    from agentroom import chats, contact, mcp
     from agentroom.room import peers
     from agentroom.store import Store, require
 
@@ -31,6 +31,8 @@ def run():
     cli.add_argument("--generation", type=int, help="Pin your binding to the generation returned by status")
     cmds = cli.add_subparsers(dest="cmd", required=True)
     chats.commands(cmds, skill=True)
+    contact.commands(cmds, skill=True)
+    cmds.add_parser("ack", help="Acknowledge a displayed reply").add_argument("delivery")
     cmds.add_parser("status", help="Read project participants and listener metadata only")
     ask = cmds.add_parser("ask", help="Ask the Cursor bound to one standby topic")
     ask.add_argument("topic")
@@ -62,10 +64,19 @@ def run():
             ).fetchone():
                 return {**info, "state": "upgrade_required", "agents": []}
             agents = peers(db)
+        if agents and a.sender:
+            return {**info, "state": "configured", **contact.status(store, a.sender, a.generation)}
+        for peer in agents:
+            peer["address"] = f"{peer['name']}:{peer['generation']}"
         return {**info, "state": "configured" if agents else "unpaired", "agents": agents}
 
     require(a.sender, "Specify your own paired name with --as before the command")
     require(store.path.is_file(), "Project not configured. Check -w and --home with status")
+    if a.cmd in ("send", "result", "ack"):
+        require(a.generation is None, "Use --as name:generation with send, result and ack")
+        if a.cmd == "ack":
+            return contact.address(store, a.sender).acknowledge(a.delivery)
+        return contact.command(store, a)
     agent = store.agent(a.sender, a.generation)
     if a.cmd in chats.COMMANDS:
         return chats.command(agent, a)

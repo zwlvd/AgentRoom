@@ -194,6 +194,29 @@ class SkillTests(unittest.TestCase):
         self.assertEqual(self.cli(*who, "chat-status", "cd", "demo", "q1", *dest), check)
         self.assertNotIn("session", self.cli(*who, "list-chats", "cd", *dest)["chats"][0])
 
+    def test_compact_skill_status_send_result_and_receipt_without_pip(self):
+        skill.package(self.parent)
+        s = Store(self.root, self.home)
+        s.bind("cd", "codex", str(uuid.uuid4()))
+        s.bind("ag", "antigravity", str(uuid.uuid4()), str(uuid.uuid4()))
+        s.bind("peer")
+        status = self.cli("--as", "cd", "status")
+        ag = next(row for row in status["agents"] if row["name"] == "ag")
+        self.assertEqual(
+            (ag["address"], ag["original"], ag["new"]), ("ag:1", "needs_sidecar", "not_configured")
+        )
+        actor = ("--as", "cd:1")
+        self.cli(*actor, "send", "ag:1", "r9", "问", error="Sidecar")
+        self.cli(*actor, "send", "peer:2", "r9", "问", error="Expired binding")
+        sent = self.cli(*actor, "send", "peer:1", "r9", "问", "--wait", "0")
+        peer = s.agent("peer")
+        only = peer.receive()["messages"]
+        self.assertEqual([sent["delivery"]], [r["delivery"] for r in only])
+        peer.reply(only[0]["delivery"], "答")
+        result = self.cli(*actor, "result", "peer:1", "r9")
+        self.assertEqual(result["answer"], "答")
+        self.assertTrue(self.cli(*actor, "ack", result["reply_delivery"])["first"])
+
     def test_expiry_never_enqueues_or_reveals_session(self):
         lead, cu = self.paired()
         with cu.tx() as db:

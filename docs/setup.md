@@ -16,13 +16,64 @@ python -m agentroom skill-install --zip "agentroom-collab.zip"
 
 新对话中可以说“问下 Cursor，刚才的方案有哪些遗漏”。未自动触发时可在 Codex 中输入 `$agentroom-collab`。对于只展示技能名的客户端，可在项目说明中加一句“用户点名其他本地 Agent 参与时优先用 $agentroom-collab，后台不可用时报告状态，不自动操作桌面”。普通编辑器问题无需协作。
 
-即使没有全局命令，安装包仍能用标准库查询和收发。把 SKILL_DIR 换成实际技能目录，PROJECT 换成配对根目录。使用自定义状态目录时在 `status` 前加 `--home "STATE"`。状态查询不会为新目录创建房间。脚本的 `call` 只提供核心 MCP 方法，首次接入、生成钩子和显式启用 Sidecar 请使用完整 CLI。
+即使没有全局命令，安装包仍能用标准库查询和收发。把 SKILL_DIR 换成实际技能目录，PROJECT 换成配对根目录。使用自定义状态目录时在 `status` 前加 `--home "STATE"`。状态查询不会为新目录创建房间。脚本的 `call` 只提供核心 MCP 方法，首次配对和生成宿主钩子需要完整 CLI。
 
 ```sh
 python -I "SKILL_DIR/scripts/room.py" -w "PROJECT" status
 ```
 
+## v0.7 日常通信
+
+首次接入先完成[工作区绑定](#1-选择项目与主线程)和[客户端配对](#2-配对-cursor-和-antigravity)。以下示例假定三端使用同一项目和状态目录，绑定名为 codex、antigravity、cursor。**先用 `agentroom status codex` 或 MCP 的 `list_agents` 核对实际名字与代次。** 状态查询不启动模型、不发测试题。
+
+### 选择入口
+
+已安装共用 Skill 时，可让各端直接用脚本。若客户端限制访问项目外目录，按其正常流程授权，或在可信项目使用 MCP。下列命令只生成配置，不会替你改应用设置。每条命令对应它所写的发起方。请按实际需要去掉不需要的授权。
+
+```sh
+agentroom config codex toml --allow-sidecar antigravity --allow-chat antigravity
+agentroom config antigravity mcp --allow-codex codex --allow-chat codex
+agentroom config cursor mcp --allow-codex codex --allow-sidecar antigravity
+```
+
+将每条输出分别合并到相应客户端的项目 MCP 配置并重新加载。确认服务的 `self` 和项目均正确，尤其不要将一个发件人的配置复制给另一端。已生成的旧配置继续使用完整工具集。v0.7 为三个原生客户端生成的配置默认带 `--simple`，只开放日常工具。下面涉及旧方法的配置示例使用 `--full`，可按需选用。已安装的 MCP 服务也需要升级其对应的 Python 包。
+
+- 问 Codex 原线程需要 `--allow-codex`。问反重力原聊天及自动续问 App 独立会话需要 `--allow-sidecar`，这会为每次实际发送临时注册一个 [Sidecar](#4-空闲后的原生投递)。
+- Codex 和反重力相互新建独立聊天需要 `--allow-chat`。反重力 App 还要在对应项目[启动新建监听](#在反重力项目内启动监听)。监听到期不影响人手动接续。新聊天只收到本轮问题，发起方应说明必要背景。
+- Cursor [启动监听](#cursor-agents-window)时选定发件人。需要两端共用这条原聊天时，使用 `agentroom standby start cursor review70 --sender codex --also-sender antigravity`，然后在绑定的 Agents Window 聊天完成一次正常回合。两端共享聊天上下文、截止时间和总轮数，轮流提问。重新配对的附加发件人需重新登记，主发件人或 Cursor 换绑会使原监听失效。
+
+### 三个常用操作
+
+1. `list_agents()` 按发送方分别返回 `original` 和 `new`。原聊天看前者，新建看后者。只在所需通道 `ready` 或 `allowed` 时发题。前者表示监听已就绪，后者只说明已授权。脚本遇到 `needs_sidecar` 时，只有在明确允许本次临时注册后才加 `--temporary-sidecar`。邮箱型成员显示 `mailbox`，需要接收端主动领取。
+2. `send(to="cursor", body="空输入怎么处理？", key="m12")` 默认问原聊天。显式传 `new=true` 开新聊天，若省略 `chat` 就以 key 为标签。之后只传 `chat` 和新 key 来追问。需要找回独立会话时用 `list_chats()`。收到 `sent=false` 表示此次未投递。
+3. `result(to="cursor", key="m12", wait=30)` 只查该请求。独立聊天还须传 `chat`。默认查询立即返回，发题默认等 45 秒。等待参数只约束提交后等答案的时间，客户端启动和 Sidecar 注册可能额外耗时。已确认并展示的原聊天回答用 `acknowledge(delivery=reply_delivery)` 确认。独立聊天无此回执。
+
+同一发件人每条原聊天问题使用不同 key，独立会话内每轮使用不同 key。建议模型代选编号。不要因超时换 key 或切换目标。原参数重试只读已有投递，未确认的结果不能当作答案。多人问题分别发给各端，并说明哪些人尚未回复。后台不可用不会自动改投 CLI 或桌面。
+
+### 命令行示例
+
+以下 `名称:代次` 来自 status 输出的 address。不要照抄示例中的代次。CLI 用 `ask`，保留旧的 `agentroom send` 给普通邮箱。便携脚本用 `send`。
+
+```sh
+agentroom status codex
+agentroom ask codex:1 cursor:1 m12 "空输入怎么处理？" --wait 0
+agentroom result codex:1 cursor:1 m12 --wait 30
+agentroom ask antigravity:1 codex:1 design46 "请讨论错误提示" --new
+agentroom ask antigravity:1 codex:1 next46 "如何验收？" --chat design46
+```
+
+不安装 wheel 也可以直接使用完整技能包。以下命令独立于上一组例子。最后一行只用于原聊天的已展示回执。
+
+```sh
+python -I "SKILL_DIR/scripts/room.py" -w "PROJECT" --as antigravity status
+python -I "SKILL_DIR/scripts/room.py" -w "PROJECT" --as antigravity:1 send cursor:1 m13 "空输入怎么处理？"
+python -I "SKILL_DIR/scripts/room.py" -w "PROJECT" --as antigravity:1 result cursor:1 m13
+python -I "SKILL_DIR/scripts/room.py" -w "PROJECT" --as antigravity:1 ack REPLY_DELIVERY
+```
+
 ## 同项目新会话
+
+以下示例中的专用 MCP 方法适用于完整模式。精简配置使用上面的 send 和 result。
 
 先按下文配对 Codex 和 Antigravity。使用相同的项目根目录和状态目录，核对 `list_agents` 返回的名称与 generation。下面以双方都是第 1 代绑定为例。发起方只提交讨论题，新会话不会自动携带原聊天记录或代替用户批准工具。将问题所需的背景一并写清楚。模型使用量计入各客户端账户。
 
@@ -61,8 +112,8 @@ agentroom app-stop antigravity codex --generation 1 --sender-generation 1
 可只安装 Skill 走本机脚本。希望在 MCP 直接看到新会话工具时，分别在发起方生成如下配置，合并到对应项目，重载该服务。以下命令均只输出配置。原有 `--allow-sidecar` 和 `--allow-codex` 单独使用时不会授予 MCP 新建会话的能力。可按需保留原参数。
 
 ```sh
-agentroom config codex toml --allow-chat antigravity
-agentroom config antigravity mcp --allow-chat codex
+agentroom config codex toml --allow-chat antigravity --full
+agentroom config antigravity mcp --allow-chat codex --full
 agentroom config antigravity hook --allow-codex codex --allow-chat codex
 ```
 
@@ -102,7 +153,7 @@ agentroom list-chats codex antigravity --generation 1 --target-generation 1 --sh
 ```sh
 agentroom doctor
 agentroom bind codex --client codex --session CODEX_THREAD_UUID
-agentroom config codex toml
+agentroom config codex toml --full
 ```
 
 将 CODEX_THREAD_UUID 换成目标原生线程的 UUID。在对应 Codex 回合的环境提供 CODEX_THREAD_ID 时，可以核对该值。仅在需要 MCP 时，将生成的 TOML 段合并到该项目的 Codex 配置。不要覆盖已有配置。核对新加载的工具来自自己的安装目录。命令帮助可通过 `agentroom --help` 查询。
@@ -132,6 +183,8 @@ agentroom config antigravity hook
 
 ## 3. 使用后台工具
 
+以下专用 MCP 方法和收件箱操作使用完整配置。精简模式会按目标选择发送方式。
+
 ### 从 Antigravity 主动问 Codex
 
 前提是同一 AgentRoom 工作区已有两个绑定，且本机 Codex 已登录并支持 `queue` 与 App Server。以下名称用 `antigravity` 和 `codex` 举例。在其他目录运行时，所有命令保持同样的 `-w PROJECT` 和 `--home STATE`。先用 `agentroom call antigravity list_agents` 核实参与者和绑定版本。
@@ -149,8 +202,8 @@ agentroom config antigravity hook --allow-codex codex
 **使用 MCP。** 把下面两条命令的输出分别配置到对应的发送端。第一条允许 Antigravity 对指定 Codex 发题。第二条允许 Codex 向指定的 Antigravity 原聊天发题，并允许临时注册 [Sidecar](#4-空闲后的原生投递)。两项均锁定对方的配对版本，重新绑定后需更新配置。
 
 ```sh
-agentroom config antigravity mcp --allow-codex codex
-agentroom config codex toml --allow-sidecar antigravity
+agentroom config antigravity mcp --allow-codex codex --full
+agentroom config codex toml --allow-sidecar antigravity --full
 ```
 
 | 发送端 | 工具 | 示例参数 |
@@ -170,8 +223,8 @@ python -I "SKILL_DIR/scripts/room.py" -w "PROJECT" --as antigravity --generation
 等待参数为 0 到 60 秒，仅控制提交后等待答案的时间。Codex 回执进程有约 150 秒的观察窗口。等待超时后可以用相同参数再查。若一直未匹配，用 `agentroom events` 和 `agentroom history antigravity Q1` 核对，别换编号重发。使用 `agentroom config antigravity hook` 重新生成不含 Codex 目标的配置可关闭聊天直达入口。
 
 ```sh
-agentroom config cursor mcp
-agentroom config antigravity mcp
+agentroom config cursor mcp --full
+agentroom config antigravity mcp --full
 agentroom send codex review-1 cursor,antigravity "各自分析空输入应该返回什么，先不改文件" --key review-1-r1
 agentroom receive codex --topic review-1 --wait 15
 agentroom history codex review-1
@@ -211,8 +264,8 @@ agentroom receive codex --topic review-ag
 默认 MCP 只提供协作工具。若信任客户端及能访问该 MCP 配置的会话，可在**发送端**选择以下一种格式生成配置。
 
 ```sh
-agentroom config codex toml --allow-sidecar antigravity
-agentroom config lead mcp --allow-sidecar antigravity
+agentroom config codex toml --allow-sidecar antigravity --full
+agentroom config lead mcp --allow-sidecar antigravity --full
 ```
 
 第二条中的 lead 代表任一已绑定的发件方。生成的启动参数固定收发双方及绑定版本。换绑之后需要重新生成。将配置安装到目标客户端并检查工具列表。先调 `send_message`，再调 `wake_antigravity`，仅传入自己的讨论请求的 `{"delivery":"DELIVERY_ID"}`。此调用会临时注册上面的 Sidecar。用 `receive` 等待关联回复。发件方不能借该工具发送其他参与者的消息、改写目标或唤醒文件任务。去掉授权参数并重新加载即可撤回工具。勿在不可信的共享配置中启用。
@@ -230,7 +283,7 @@ agentroom standby start cursor review-long --sender codex --ttl 28800 --rounds 2
 
 第一行只打印配置，不会自动安装。它包含 beforeSubmitPrompt、afterAgentResponse、stop。stop 的超时和循环上限为长监听预留空间。仅在本机显式启动 standby 后才延长等待。若使用配对短语，请在配对完成后换成上述固定版本的配置。
 
-在目标聊天发一次“仅回复 ready 并结束，不使用工具”。随后使用下面的流程，发送端可全部通过 MCP 实现。默认时限为 8 小时、20 次讨论请求。最长可指定 24 小时、100 次。可用 `--window` 指定每次空闲等待的秒数，默认等到剩余总时限为零。客户端对超时和跟进次数可能另有限制。实际测过的时长和轮数见[实测记录](verification.md)。
+在目标聊天发一次“仅回复 ready 并结束，不使用工具”。随后使用下面的流程，发送端可使用完整模式 MCP。精简模式直接用 send 提问和 result 查询。默认时限为 8 小时、20 次讨论请求。最长可指定 24 小时、100 次。可用 `--window` 指定每次空闲等待的秒数，默认等到剩余总时限为零。客户端对超时和跟进次数可能另有限制。实际测过的时长和轮数见[实测记录](verification.md)。
 
 | 操作 | CLI | MCP |
 | --- | --- | --- |

@@ -69,6 +69,14 @@ def wake(agent, delivery, wait=30, temporary_sidecar=False):
         from .codex import follow
 
         follow(agent, delivery)
+    return read_answer(agent, delivery, wait, result)
+
+
+def read_answer(agent, delivery, wait, result=None):
+    """Observe an existing delivery. Never invoke a transport, even for a queued request."""
+    client = agent.binding["client"]
+    if result is None:
+        result = {"target": agent.name, "delivery": delivery, "attempt": "observed"}
     until = time.monotonic() + wait
     while True:
         current = status(agent, delivery)

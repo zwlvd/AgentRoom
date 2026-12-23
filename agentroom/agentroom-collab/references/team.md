@@ -1,5 +1,19 @@
 # 协作分支
 
+## v0.7 脚本与多人提问
+
+给每位成员分别用不同的 key，按各自状态收集意见，标明还没收到谁的回复。不要自动循环提问。先核对双方所在项目与配对。非原生邮箱需要对方自己领取。旧 MCP 没有 send 时可按下文使用已有授权的专用工具。MCP 明确缺少某项授权时，不得借脚本绕过。
+
+脚本返回 reply_delivery 时，展示后用下列命令确认。已配对的 Codex 和反重力之间可以新建和追问独立讨论。查 App 监听用 `--as codex --generation 1 app-status antigravity --target-generation 1`。
+
+```sh
+python -I "SKILL_DIR/scripts/room.py" -w "PROJECT" --as codex:1 ack REPLY_DELIVERY
+python -I "SKILL_DIR/scripts/room.py" -w "PROJECT" --as antigravity:1 send codex:1 p58 "如何处理空输入？" --new
+python -I "SKILL_DIR/scripts/room.py" -w "PROJECT" --as antigravity:1 send codex:1 p59 "还要测试什么？" --chat p58
+```
+
+Cursor 多方共用一次初始化时，在 standby start 上显式加 `--also-sender antigravity`。默认仍只允许主发送方。每位发送方共用本聊天的上下文、时限和轮数。只在可信的专用聊天中启用。
+
 ## 启动反重力 App 新会话监听
 
 仅在用户要求设置此功能时，在反重力 App 已配对的源聊天里，从配对根目录使用客户端的 Shell 运行一次下列命令。替换技能目录、项目、两端名称及版本，使用自定义状态目录时在 `--as` 前加上 `--home "STATE"`。需要本机 App 的 agentapi，普通终端、CLI 会话和 Sidecar 无法代替。若终端沙箱阻止连接本机服务，请按客户端正常流程为该命令申请权限。不要修改安全设置。

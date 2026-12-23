@@ -30,9 +30,9 @@ async def exercise(store, codex, ag, label, *, app=False):
 
         async def connect(sender, target):
             grant = target.name if app and target.binding["client"] == "antigravity" else None
-            conf = native.config(sender, "mcp", allow_chat=target.name, allow_sidecar=grant)["mcpServers"][
-                "agentroom"
-            ]
+            conf = native.config(sender, "mcp", allow_chat=target.name, allow_sidecar=grant, simple=app)[
+                "mcpServers"
+            ]["agentroom"]
             stream = await stack.enter_async_context(stdio_client(StdioServerParameters(**conf)))
             client = await stack.enter_async_context(ClientSession(*stream))
             await client.initialize()
@@ -48,6 +48,11 @@ async def exercise(store, codex, ag, label, *, app=False):
 
         async def question(client, method, key, body, expected, surface):
             args = {"chat": label, "key": key, "body": body, "wait": 0}
+            query = {"chat": label, "key": key}
+            if app:
+                query["to"] = ag if surface == "app" else codex
+                args.update(to=query["to"], new=method == "new_chat")
+                method = "send"
             if method == "new_chat" and surface == "cli":
                 args["surface"] = "cli"
             result = await call(client, method, **args)
@@ -57,7 +62,7 @@ async def exercise(store, codex, ag, label, *, app=False):
             for _ in range(4):
                 if result["state"] not in ("queued", "running"):
                     break
-                result = await call(client, "chat_status", chat=label, key=key, wait=42)
+                result = await call(client, "result" if app else "chat_status", **query, wait=42)
             require(
                 result["confirmed"] and result["answer"] == expected,
                 f"{method} {key} {result['state']}: {result['detail'] or 'unexpected answer'}",

@@ -20,6 +20,7 @@ MODULES = (
     "chats",
     "codex",
     "codex_observer",
+    "contact",
     "listener",
     "mcp",
     "native",

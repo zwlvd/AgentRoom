@@ -32,16 +32,16 @@ def reserve(agent, delivery=None, topic=None, *, discussion_only=False, from_sto
     """Claim a single wake attempt. An uncertain attempt must never be reissued automatically."""
     with agent.tx() as db:
         row = db.execute(
-            """SELECT d.id,m.sender,m.topic,m.body,m.round,m.task FROM deliveries d
+            """SELECT d.id,m.sender,m.topic,m.body,m.round,m.task,b.topic AS standby FROM deliveries d
                     JOIN messages m ON m.seq=d.seq JOIN discussions c ON c.topic=m.topic
+                    JOIN agents a ON a.name=m.sender AND a.generation=m.generation
                     LEFT JOIN cursor_standby b ON b.topic=m.topic
                     LEFT JOIN cursor_signals s ON s.delivery=d.id AND s.topic=b.topic
                     WHERE d.target=? AND d.generation=? AND d.state='queued' AND d.needs_reply=1
                     AND c.closed IS NULL AND (? IS NULL OR d.id=?) AND (? IS NULL OR m.topic=?)
                     AND (?=0 OR m.kind='request')
                     AND (b.topic IS NULL OR (? AND s.delivery IS NOT NULL AND b.expires>?
-                         AND b.target=d.target AND b.generation=d.generation AND b.sender=m.sender
-                         AND b.source_version=m.generation AND m.kind='request'))
+                         AND b.target=d.target AND b.generation=d.generation AND m.kind='request'))
                     ORDER BY s.delivery IS NULL,m.seq LIMIT 1""",
             (
                 agent.name,
@@ -57,6 +57,12 @@ def reserve(agent, delivery=None, topic=None, *, discussion_only=False, from_sto
         ).fetchone()
         if not row:
             return None
+        if row["standby"]:
+            from .standby import current
+
+            sub = current(db, agent.name, agent.version)
+            if not sub or sub["topic"] != row["topic"] or row["sender"] not in sub["senders"]:
+                return None
         busy = db.execute(
             """SELECT 1 FROM deliveries WHERE target=? AND generation=? AND needs_reply=1
                        AND state IN ('reserved','received','stopping') LIMIT 1""",
@@ -420,9 +426,20 @@ def command(store):
 
 
 def config(
-    agent, kind, follow=False, allow_sidecar=None, *, standby=False, allow_codex=None, allow_chat=None
+    agent,
+    kind,
+    follow=False,
+    allow_sidecar=None,
+    *,
+    standby=False,
+    allow_codex=None,
+    allow_chat=None,
+    simple=False,
 ):
     args = [*command(agent.store), kind, agent.name, "--generation", str(agent.version)]
+    if simple:
+        require(kind == "mcp", "Simple tools require MCP")
+        args.append("--simple")
     if allow_chat:
         from .chats import check_pair
 

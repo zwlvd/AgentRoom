@@ -9,7 +9,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import __version__, chats, mcp, native
+from . import __version__, chats, contact, mcp, native
 from .store import CLIENTS, Store, require
 
 
@@ -20,6 +20,7 @@ def parser():
     p.add_argument("--home", help="State directory outside the workspace")
     sub = p.add_subparsers(dest="cmd", required=True)
     chats.commands(sub)
+    contact.commands(sub)
     sub.add_parser("doctor", help="Check local executables without reading chat histories")
     sub.add_parser("events", help="Show recent transport metadata without prompts or responses")
     sub.add_parser("skill-path", help="Locate the bundled AgentRoom skill source")
@@ -68,6 +69,7 @@ def parser():
             arg.add_argument("--wait", type=int, default=45)
         if step == "start":
             arg.add_argument("--sender", required=True)
+            arg.add_argument("--also-sender", action="append", default=[], help="Additional paired sender")
             arg.add_argument("--ttl", type=int, default=28800)
             arg.add_argument("--rounds", type=int, default=20)
             arg.add_argument("--mode", choices=["hook", "terminal"], default="hook")
@@ -120,6 +122,7 @@ def parser():
                 "--follow", action="store_true", help="Enable bounded stop continuation for discussions"
             )
         if action == "config":
+            c.add_argument("--full", action="store_true", help="Include advanced and legacy MCP tools")
             c.add_argument(
                 "--allow-chat", metavar="TARGET", help="Allow new same-project discussions with one peer"
             )
@@ -141,6 +144,7 @@ def parser():
                 "--codex", nargs=2, metavar=("TARGET", "GENERATION"), help="Pin a Codex question target"
             )
         if action == "mcp":
+            c.add_argument("--simple", action="store_true", help="Only expose everyday communication tools")
             c.add_argument(
                 "--sidecar",
                 nargs=2,
@@ -217,6 +221,10 @@ def run(a):
         from .workers import demo
 
         return demo(a.model, a.timeout)
+    if a.cmd == "status":
+        return contact.status(Store(a.workspace, a.home, access="ro"), a.sender)
+    if a.cmd in ("ask", "result"):
+        return contact.command(Store(a.workspace, a.home, access="rw"), a)
     store = Store(a.workspace, a.home)
     if a.cmd == "events":
         return store.events()
@@ -239,7 +247,9 @@ def run(a):
         from . import standby
 
         if a.step == "start":
-            return standby.start(agent, a.topic, a.sender, a.ttl, a.rounds, a.mode, a.window)
+            return standby.start(
+                agent, a.topic, a.sender, a.ttl, a.rounds, a.mode, a.window, also=a.also_sender
+            )
         if a.step == "ask":
             result = agent.ask_cursor(a.topic, a.body, a.key, a.wait)
             store.record(agent.binding, "cli", "ask_cursor", result["state"])
@@ -265,11 +275,16 @@ def run(a):
         target = store.agent(a.sidecar[0], int(a.sidecar[1])) if a.sidecar else None
         codex = store.agent(a.codex[0], int(a.codex[1])) if a.codex else None
         chat = store.agent(a.chat[0], int(a.chat[1])) if a.chat else None
-        mcp.serve(agent, target, codex, chat)
+        mcp.serve(agent, target, codex, chat, simple=a.simple)
         return None
     if a.cmd == "hook":
         return native.hook(agent, json.load(sys.stdin.buffer), a.follow, a.codex, a.chat)
     if a.cmd == "config":
+        simple = (
+            a.kind in ("mcp", "toml")
+            and not a.full
+            and agent.binding["client"] in ("codex", "antigravity", "cursor")
+        )
         require(
             not a.allow_chat
             or a.kind in ("mcp", "toml")
@@ -298,6 +313,7 @@ def run(a):
             server = native.config(
                 agent,
                 "mcp",
+                simple=simple,
                 allow_sidecar=a.allow_sidecar,
                 allow_codex=a.allow_codex,
                 allow_chat=a.allow_chat,
@@ -309,7 +325,13 @@ def run(a):
                 + json.dumps(server["args"], ensure_ascii=False)
             )
         return native.config(
-            agent, a.kind, a.follow, a.allow_sidecar, allow_codex=a.allow_codex, allow_chat=a.allow_chat
+            agent,
+            a.kind,
+            a.follow,
+            a.allow_sidecar,
+            allow_codex=a.allow_codex,
+            allow_chat=a.allow_chat,
+            simple=simple,
         )
     if a.cmd == "call":
         return mcp.call(agent, a.tool, json.loads(a.args) if a.args != "-" else json.load(sys.stdin.buffer))

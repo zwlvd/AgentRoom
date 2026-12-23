@@ -13,13 +13,16 @@ QUIET = 2.0
 MAX_WAITERS = 3
 
 
-def start(agent, topic, sender, ttl=28800, rounds=20, mode="hook", window=None):
-    """Create a fresh, sender-specific discussion. The chat must start its own waiter."""
+def start(agent, topic, sender, ttl=28800, rounds=20, mode="hook", window=None, *, also=()):
+    """Pin the owner and any explicitly named peers to one bounded Cursor subscription."""
     from .native import command, shell_command
 
     identifier(topic)
     require(agent.binding["client"] == "cursor", "Expected a Cursor binding")
     require(sender != agent.name, "Choose a different sender")
+    require(isinstance(also, (list, tuple)) and len(also) <= 31, "Specify up to 31 additional senders")
+    names = [identifier(name) for name in also]
+    require(len({agent.name, identifier(sender), *names}) == len(names) + 2, "Duplicate or self sender")
     require(type(ttl) is int and 30 <= ttl <= 86400, "ttl must be 30..86400 seconds")
     require(type(rounds) is int and 1 <= rounds <= 100, "rounds must be 1..100")
     window = ttl if window is None else window
@@ -50,11 +53,19 @@ def start(agent, topic, sender, ttl=28800, rounds=20, mode="hook", window=None):
         )
         if mode == "hook":
             db.execute("INSERT INTO cursor_holds VALUES(?,?)", (topic, window))
+        if names:
+            db.execute("""CREATE TABLE IF NOT EXISTS cursor_senders(
+                topic TEXT REFERENCES cursor_standby, sender TEXT REFERENCES agents,
+                generation INTEGER NOT NULL, PRIMARY KEY(topic,sender))""")
+            for name in names:
+                version = one(db, "SELECT generation FROM agents WHERE name=?", name)["generation"]
+                db.execute("INSERT INTO cursor_senders VALUES(?,?,?)", (topic, name, version))
     agent.store.record(agent.binding, "cursor-standby", "start", "waiting_for_setup")
     if mode == "hook":
         return {
             "topic": topic,
             "sender": sender,
+            "senders": [sender, *names],
             "target": agent.name,
             "expires": now + ttl,
             "rounds": rounds,
@@ -95,6 +106,16 @@ def _info(db, topic):
                  ORDER BY m.seq DESC LIMIT 1""",
         (topic,),
     ).fetchone()
+    b["senders"] = [b["sender"]]
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cursor_senders'").fetchone():
+        b["senders"].extend(
+            row["sender"]
+            for row in db.execute(
+                """SELECT s.sender FROM cursor_senders s JOIN agents a
+                   ON s.sender=a.name AND s.generation=a.generation WHERE s.topic=? ORDER BY s.sender""",
+                (topic,),
+            )
+        )
     b["latest"] = dict(d) if d else None
     b["mode"] = "hook" if b["window_seconds"] else "terminal"
     b["remaining"] = max(0, b["budget"] - b["sent"])
@@ -121,7 +142,7 @@ def _info(db, topic):
 def status(agent, topic):
     with agent.tx(False) as db:
         b = _info(db, topic)
-        require(agent.name in (b["target"], b["sender"]), "Wrong standby participant")
+        require(agent.name == b["target"] or agent.name in b["senders"], "Wrong standby participant")
         return b
 
 
@@ -135,9 +156,7 @@ def ask(agent, topic, body, key, wait):
     while True:
         with agent.tx() as db:
             b = _info(db, topic)
-            require(
-                b["sender"] == agent.name and b["source_version"] == agent.version, "Wrong standby sender"
-            )
+            require(agent.name in b["senders"] and b["state"] != "revoked", "Wrong standby sender")
             prior = db.execute(
                 """SELECT round FROM messages WHERE sender=? AND generation=? AND request_key=?""",
                 (agent.name, agent.version, key),
@@ -193,7 +212,7 @@ def check_request(db, agent, topic, targets, kind):
         return
     b = _info(db, topic)
     require(
-        kind == "request" and agent.name == b["sender"] and targets == [b["target"]],
+        kind == "request" and agent.name in b["senders"] and targets == [b["target"]],
         "Standby allows only the paired sender's discussion requests",
     )
     require(b["state"] == "ready", "Standby is " + b["state"] + ". No message queued")

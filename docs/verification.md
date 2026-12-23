@@ -2,6 +2,33 @@
 
 Windows 实测使用独立测试目录和编号聊天。为保护本机隐私，本页不提供本机配置、真实 UUID、完整日志或桌面截图。
 
+## v0.7.0 三端精简通信
+
+2026-12-23，Windows，独立 AgentRoomLab 项目。三个 MCP 客户端分别固定为 Codex、Antigravity 和 Cursor 身份，运行同一个精简版 `send`、`result`，由目标原生聊天生成答案。Cursor 原监听已过期，经授权在 Agents Window 的原测试聊天做了一次前台初始化。随后六题全走后台，Cursor 沿用同一次初始化。下表验证传输和原生答题，发送方由测试程序驱动。
+
+| 编号 | 发送 → 接收 | 核对答案 | 原生投递次数 | 耗时 |
+| --- | --- | --- | --- | --- |
+| AR70Ar1 | Codex → Cursor | 39 | 1 | 34.61 秒 |
+| AR70Ar2 | 反重力 → Cursor | 47 | 1 | 45.05 秒 |
+| AR70Ar3 | Cursor → Codex | 55 | 1 | 73.86 秒 |
+| AR70Ar4 | Cursor → 反重力 | 63 | 1 | 7.94 秒 |
+| AR70Ar5 | 反重力 → Codex | 71 | 1 | 18.72 秒 |
+| AR70Ar6 | Codex → 反重力 | 79 | 1 | 9.30 秒 |
+
+每题先以 wait=0 发出，再按原 key 查回复。收到匹配答案后重复相同请求，投递编号不变。向 Codex 投递时 CLI 返回过警告，最终均由 App Server 核对实际回答。计时包含测试程序等待监听、查答和复查的时间，不代表服务时限。
+
+- AR70Chat 同时从两端创建独立聊天。反重力使用 App，Codex 使用新线程。两端先答出 23，随后各自复述第一轮随机码。两个新会话、四个回合、原收件箱零新增，耗时 127.38 秒。
+- AR70B 在测试目录从已安装的用户级 Skill 运行 `python -I -S`，不加载第三方包。反重力原聊天收到一题，首次返回未确认，随后按 key 查到 91 并确认收件。临时 Sidecar 清理后配置文件与测试前一致。
+- AR70C 单独验证原生模型发起。通过一次临时 Sidecar 向反重力原测试聊天提交自然语言要求，反重力自己查状态，使用共用 Skill 保留的 `ask` 入口询问 Cursor。Cursor 收到一次，回答 93。反重力使用 `ack` 登记回执，在原聊天转述了 `AR70C 93`。这次用户按客户端要求允许了外部文件访问和测试命令，不能据此认为所有宿主均可免审批运行。精简的 send 入口由上面的六向 MCP 和 AR70B 独立验证。
+- 本地 Qwen3.5 9B 在 27 个路由用例中最终选对 27 个。初版 23 个，主要误判原聊天与新建的独立权限。改写规则后用同组复测，仅评估选择动作，不执行候选工具，不代表所有模型和客户端的成功率。
+
+复测前先配对三个同名绑定、启动允许 codex 和 antigravity 的 Cursor 监听，再在反重力测试项目启动 App 新建监听。以下命令需要 MCP v1 SDK，使用真实模型额度并临时注册 Sidecar，须选新编号。
+
+```sh
+python -m tests.contact_live -w PROJECT --home STATE --prefix Fresh70 --real-clients --temporary-sidecar
+python -m tests.new_chats_live -w PROJECT --home STATE --label FreshChat70 --create-test-chats --app-with-sidecar
+```
+
 ## v0.6.0 反重力桌面端同项目接手
 
 2026-12-23，Windows，Antigravity App 2.40.0，配对项目为 AgentRoomLab。使用 App 项目终端的 `agentapi new-conversation`。测试者在客户端完成必要的命令批准。没有使用键鼠自动化、修改沙箱设置或导入 CLI 的聊天记录。

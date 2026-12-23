@@ -1,0 +1,233 @@
+"""One project-scoped discussion API shared by MCP, CLI and the portable skill."""
+
+from . import app_chats, background, chats, standby
+from .room import content
+from .store import identifier, one, require, uid
+
+
+def _matches(grant, target):
+    return grant is not None and (grant.store.path, grant.name, grant.version) == (
+        target.store.path,
+        target.name,
+        target.version,
+    )
+
+
+class Contact:
+    def __init__(self, agent, sidecar=None, codex=None, chat_target=None, *, pinned=None):
+        self.agent = agent
+        self.sidecar = sidecar
+        self.codex = codex
+        self.chat_target = chat_target
+        self.pinned = pinned
+
+    def list_agents(self):
+        """Check this project's identity and each peer's original/new routes. Allowed is not proof of liveness."""
+        return self._routes()
+
+    def _routes(self, *, portable=False):
+        info = self.agent.list_agents()
+        for peer in info["agents"]:
+            name, client = peer["name"], peer["client"]
+            peer["address"] = f"{name}:{peer['generation']}"
+            if name == self.agent.name:
+                continue
+            target = self.agent.store.agent(name, peer["generation"])
+            if client == "cursor":
+                sub = peer.get("standby")
+                if sub:
+                    state = sub["state"] if self.agent.name in sub["senders"] else "wrong_sender"
+                else:
+                    state = peer.get("last_standby", {}).get("state", "not_configured")
+            elif client == "antigravity":
+                state = "allowed" if _matches(self.sidecar, target) else "needs_sidecar"
+            elif client == "codex":
+                state = "allowed" if portable or _matches(self.codex, target) else "needs_codex"
+            else:
+                state = "mailbox"
+            peer["original"] = state
+            peer["new"] = "unsupported"
+            if {client, self.agent.binding["client"]} == {"codex", "antigravity"}:
+                peer["new"] = "needs_chat"
+                if portable or _matches(self.chat_target, target):
+                    if client == "antigravity":
+                        peer["app"] = app_chats.status(self.agent, target)
+                        peer["new"] = peer["app"]["state"]
+                    else:
+                        peer["new"] = "allowed"
+        return info
+
+    def _target(self, to, chat):
+        target = self.agent.store.agent(identifier(to))
+        require(self.pinned is None or _matches(self.pinned, target), "Expired target binding")
+        for grant in (self.codex, self.sidecar, self.chat_target):
+            if grant is not None and grant.name == to:
+                require(_matches(grant, target), "Target changed. Refresh the MCP configuration")
+        require(target.name != self.agent.name, "Cannot send to self")
+        if chat is not None:
+            identifier(chat)
+            require(_matches(self.chat_target, target), "Independent chat requires a matching --allow-chat")
+        elif target.binding["client"] == "antigravity":
+            require(_matches(self.sidecar, target), "Original App chat requires an explicit Sidecar grant")
+        elif target.binding["client"] == "codex":
+            require(_matches(self.codex, target), "Original Codex thread requires a matching --allow-codex")
+        return target
+
+    def send(self, to, body, key, new=False, chat=None, wait=45):
+        """Ask one exact peer name. Default original. new=true opens a chat (label defaults to key). chat alone follows up. Fresh key per question, same arguments on retry."""
+        require(type(new) is bool, "new must be boolean")
+        content(body)
+        identifier(key)
+        chats._wait(wait)
+        if new and chat is None:
+            chat = key
+        target = self._target(to, chat)
+        if chat is not None:
+            return chats.ask(
+                self.agent,
+                target,
+                chat,
+                body,
+                key,
+                wait,
+                create=new,
+                surface="app" if new and target.binding["client"] == "antigravity" else "auto",
+                temporary_sidecar=_matches(self.sidecar, target),
+            )
+
+        # Only the process that inserted the request can wake the native client.
+        # A duplicate must never call the transport, even if the first call is still queued.
+        with self.agent.tx() as db:
+            one(db, "SELECT 1 FROM agents WHERE name=? AND generation=?", to, target.version)
+            previous = self._lookup(db, target, key)
+            if previous:
+                require(previous["body"] == body, "Key reused for another question")
+                row = previous
+            else:
+                if target.binding["client"] == "cursor":
+                    sub = standby.current(db, to, target.version)
+                    if not sub:
+                        last = standby.last_inactive(db, to, target.version)
+                        return _blocked(to, key, last["state"] if last else "not_configured")
+                    if self.agent.name not in sub["senders"]:
+                        return _blocked(to, key, "wrong_sender")
+                    if sub["state"] != "ready":
+                        return _blocked(to, key, sub["state"])
+                    topic, number = sub["topic"], sub["sent"] + 1
+                else:
+                    topic, number = "direct-" + uid(), 1
+                    db.execute("INSERT INTO discussions(topic,owner) VALUES(?,?)", (topic, self.agent.name))
+                sent = self.agent._post(db, topic, [to], body, True, number, "request", key=key)
+                row = {"seq": sent["seq"], "delivery": sent["deliveries"][0]["id"]}
+        return self._answer(target, row, key, wait, dispatch=not previous)
+
+    def _lookup(self, db, target, key):
+        rows = db.execute(
+            """SELECT m.seq,m.body,m.kind,d.id AS delivery,d.target,d.generation
+               FROM messages m JOIN deliveries d ON d.seq=m.seq
+               WHERE m.sender=? AND m.generation=? AND m.request_key=?""",
+            (self.agent.name, self.agent.version, key),
+        ).fetchall()
+        if not rows:
+            return None
+        row = rows[0]
+        one(db, "SELECT 1 FROM agents WHERE name=? AND generation=?", target.name, target.version)
+        require(
+            len(rows) == 1
+            and row["kind"] == "request"
+            and row["target"] == target.name
+            and row["generation"] == target.version,
+            "This key belongs to another request or pairing",
+        )
+        return row
+
+    def result(self, to, key, chat=None, wait=0):
+        """Look up one answer without (re)sending. Include chat for independent turns. Only confirmed=true is an answer."""
+        identifier(key)
+        chats._wait(wait)
+        target = self._target(to, chat)
+        if chat is not None:
+            return chats.status(self.agent, target, chat, key, wait)
+        with self.agent.tx(False) as db:
+            row = self._lookup(db, target, key)
+            require(row, "Unknown request for this pairing")
+        return self._answer(target, row, key, wait, dispatch=False)
+
+    def _answer(self, target, row, key, wait, *, dispatch):
+        if dispatch:
+            info = background.wake(
+                target,
+                row["delivery"],
+                int(wait),
+                temporary_sidecar=target.binding["client"] == "antigravity",
+            )
+        else:
+            info = background.read_answer(target, row["delivery"], wait)
+        info = background.claim_answer(self.agent, row["seq"], info)
+        if not info["confirmed"]:
+            info.pop("answer", None)
+        return {**info, "key": key, "surface": "original"}
+
+
+def _blocked(to, key, state):
+    return {
+        "target": to,
+        "key": key,
+        "surface": "original",
+        "state": state,
+        "confirmed": False,
+        "sent": False,
+        "reason": "Cursor standby unavailable. Check list_agents before sending.",
+    }
+
+
+def status(store, sender, generation=None):
+    """Read routes for an explicitly named portable-script or CLI identity, without granting a send."""
+    if ":" in sender:
+        require(generation is None, "Specify the generation once")
+        agent = address(store, sender)
+    else:
+        agent = store.agent(sender, generation)
+    return Contact(agent)._routes(portable=True)
+
+
+def address(store, value):
+    name, _, version = value.partition(":")
+    require(version.isdecimal(), "Use name:generation from status")
+    return store.agent(identifier(name), int(version))
+
+
+def commands(sub, *, skill=False):
+    if not skill:
+        sub.add_parser("status", help="Show communication routes from a paired name").add_argument("sender")
+    for name in ("send" if skill else "ask", "result"):
+        cmd = sub.add_parser(name, help="Contact one paired agent" if name != "result" else "Read a reply")
+        if not skill:
+            cmd.add_argument("sender", help="Your name:generation")
+        cmd.add_argument("target", help="Peer name:generation")
+        cmd.add_argument("key")
+        if name != "result":
+            cmd.add_argument("body")
+            cmd.add_argument("--new", action="store_true", help="Create an independent native chat")
+            cmd.add_argument(
+                "--temporary-sidecar", action="store_true", help="Allow one Antigravity App send"
+            )
+        cmd.add_argument("--chat", help="Independent chat label")
+        cmd.add_argument("--wait", type=float, default=0 if name == "result" else 45)
+
+
+def command(store, args):
+    sender = address(store, args.sender)
+    target = address(store, args.target)
+    client = target.binding["client"]
+    read = args.cmd == "result"
+    channel = Contact(
+        sender,
+        pinned=target,
+        sidecar=target if client == "antigravity" and (read or args.temporary_sidecar) else None,
+        codex=target if client == "codex" else None,
+        chat_target=target,
+    )
+    if read:
+        return channel.result(target.name, args.key, args.chat, args.wait)
+    return channel.send(target.name, args.body, args.key, args.new, args.chat, args.wait)

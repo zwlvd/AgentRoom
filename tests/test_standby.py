@@ -92,6 +92,25 @@ class StandbyTests(unittest.TestCase):
         with self.assertRaises(RoomError):
             self.send("past-budget")
 
+    def test_shared_waiter_only_accepts_named_current_bindings(self):
+        standby.start(self.cu, "demo", "lead", 60, 3, window=5, also=["other"])
+        other = self.s.agent("other")
+        self.assertEqual(other.standby_status("demo")["senders"], ["lead", "other"])
+        listening = self.pool.submit(self.hook, "stop")
+        self.ready()
+        d = other.send_message("demo", ["cu"], "question", key="share")["deliveries"][0]["id"]
+        with self.assertRaises(RoomError):
+            self.send("busy")
+        self.assertIn("From other,", listening.result(timeout=4)["followup_message"])
+        self.hook("afterAgentResponse", text="AR-" + d + " matched")
+        self.assertFalse(self.lead.receive("demo")["messages"])
+        self.assertEqual(other.receive("demo")["messages"][0]["body"], "matched")
+        self.s.bind("other", session="new", replace=True)
+        with self.assertRaises(RoomError):
+            self.s.agent("other").standby_status("demo")
+        self.assertEqual(self.state()["senders"], ["lead"])
+        self.assertEqual(self.state()["remaining"], 2)
+
     def test_session_sender_type_and_generation_are_pinned(self):
         self.start()
         self.assertFalse(self.hook("stop", conversation_id="different"))
