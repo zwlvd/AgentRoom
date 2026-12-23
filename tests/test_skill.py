@@ -116,6 +116,64 @@ class SkillTests(unittest.TestCase):
         s.bind("lead", session="new", replace=True)
         self.cli(*self.me, "call", "list_agents", error="Expired binding")
 
+    def test_portable_discussion_survives_process_exit(self):
+        archive = self.base / "agentroom.zip"
+        skill.package(archive=archive)
+        with zipfile.ZipFile(archive) as z:
+            z.extractall(self.parent)
+        s = Store(self.root, self.home)
+        for name in ("lead", "one", "two"):
+            s.bind(name)
+        args = ("--as", "lead:1")
+        send = (*args, "discuss", "空值", "q1", "空输入？", "--to", "one:1", "two:1")
+        self.assertEqual(self.cli(*send)["pending"], ["one", "two"])
+        # Every invocation runs in a separate isolated interpreter outside the source checkout.
+        for name in ("one", "two"):
+            peer = ("--as", name + ":1", "call")
+            [item] = self.cli(*peer, "receive")["messages"]
+            self.cli(*peer, "reply", json.dumps({"delivery": item["delivery"], "body": name}))
+        self.assertEqual(self.cli(*args, "discussion")["topics"][0]["unread"], 2)
+        done = self.cli(*args, "discussion", "空值", "q1")
+        self.assertTrue(done["complete"])
+        self.assertEqual([r["answer"] for r in done["results"]], ["one", "two"])
+        self.assertEqual(self.cli(*send)["id"], done["id"])
+        for row in done["results"]:
+            self.cli(*args, "ack", row["reply_delivery"])
+        self.assertEqual(self.cli(*args, "discussion")["topics"][0]["unread"], 0)
+        self.assertFalse(s.agent("one").receive()["messages"])
+
+    def test_packaged_native_worker_exits_on_expired_job_without_starting_a_host(self):
+        from agentroom import chats, contact
+
+        skill.package(self.parent)
+        s = Store(self.root, self.home)
+        s.bind("lead")
+        s.bind("ag", "antigravity", str(uuid.uuid4()))
+        channel = contact.Contact(s.agent("lead"), sidecar=s.agent("ag"))
+        with patch.object(chats, "_launch") as launch:
+            channel.discuss("test", ["ag"], "expired", "k")
+        with s.tx() as db:
+            db.execute("UPDATE discussion_rounds SET created=created-120")
+        worker = self.script.parent / "_runtime" / "agentroom" / "chat_worker.py"
+        subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-S",
+                str(worker),
+                str(self.root),
+                str(self.home),
+                launch.call_args.args[1],
+            ],
+            cwd=self.root,
+            check=True,
+            timeout=12,
+            capture_output=True,
+        )
+        result = self.cli("--as", "lead:1", "discussion", "test", "k")
+        self.assertEqual(result["results"][0]["state"], "cancelled")
+        self.assertFalse(s.agent("ag").receive()["messages"])
+
     def test_codex_retry_in_the_installed_skill_requires_no_further_dispatch(self):
         skill.package(self.parent)
         s = Store(self.root, self.home)

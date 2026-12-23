@@ -61,12 +61,44 @@ async def exercise():
                 "send_message", {"sender": "beta", "topic": "sdk", "targets": ["lead"], "body": "spoof"}
             )
             assert invalid.isError
+            # A round crosses three real stdio servers. Both recipients reply independently.
+            topic = "空列表"
+            question = {"topic": topic, "key": "p1", "targets": ["alpha", "beta"], "body": "空列表怎么办？"}
+            batch = await call("lead", "discuss", **question)
+            assert batch["pending"] == ["alpha", "beta"]
+            assert (await call("lead", "discuss", **question))["id"] == batch["id"]
+
+            async def respond(who, prompt, text):
+                [msg] = (await call(who, "receive"))["messages"]
+                assert msg["body"] == prompt
+                assert msg["discussion"] == topic
+                await call(who, "reply", delivery=msg["delivery"], body=text)
+
+            await respond("beta", question["body"], "ValueError")
+            partial = await call("lead", "discussion", topic=topic, key="p1")
+            assert partial["pending"] == ["alpha"] and not partial["complete"]
+            assert partial["results"][1]["answer"] == "ValueError"
+            await respond("alpha", question["body"], "None")
+            done = await call("lead", "discussion", topic=topic, key="p1")
+            assert done["complete"] and len(done["results"]) == 2
+            for row in done["results"]:
+                await call("lead", "acknowledge", delivery=row["reply_delivery"])
+            assert (await call("lead", "discussion"))["topics"][0]["unread"] == 0
+            await call("lead", "discuss", topic=topic, key="p2", targets=["alpha"], body="理由？")
+            await respond("alpha", "理由？", "缺省值")
+            assert not (await call("beta", "receive"))["messages"]
+            assert len((await call("lead", "discussion", topic=topic))["rounds"]) == 2
+            assert len((await call("beta", "discussion", topic=topic))["rounds"]) == 1
+            assert not (await call("lead", "receive"))["messages"]
             print(
                 json.dumps(
                     {
                         "transport": "mcp-stdio",
                         "clients": len(clients),
-                        "messages": 5,
+                        "legacy_messages": 5,
+                        "discussion_rounds": 2,
+                        "discussion_replies": 3,
+                        "partial_and_directed": True,
                         "direct_peer_reply": True,
                         "spoof_rejected": True,
                         "events": len(s.events()),

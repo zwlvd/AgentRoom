@@ -186,6 +186,18 @@ class Agent:
                     delivery,
                     delivery,
                 )
+                if (
+                    rows
+                    and db.execute("SELECT 1 FROM sqlite_master WHERE name='discussion_rounds'").fetchone()
+                ):
+                    for row in rows:
+                        label = db.execute(
+                            """SELECT r.topic FROM discussion_peers p JOIN discussion_rounds r ON r.id=p.turn
+                               JOIN deliveries d ON d.id=p.delivery WHERE d.seq=?""",
+                            (row["parent"] or row["seq"],),
+                        ).fetchone()
+                        if label:
+                            row["discussion"] = label["topic"]
                 for row in rows:
                     db.execute(
                         """UPDATE deliveries SET state='received',accepted=COALESCE(accepted,?)

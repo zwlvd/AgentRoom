@@ -18,6 +18,10 @@ if __name__ == "__main__":
         if flag != "--generation":
             raise SystemExit(2)
         run_child(store.agent(name, int(generation)), delivery, key, int(expiry))
+    elif job.startswith("discussion-") and not rest:
+        from agentroom.topics import dispatch
+
+        dispatch(store, job.removeprefix("discussion-"))
     elif rest:
         from agentroom.sidecar import app_child
 

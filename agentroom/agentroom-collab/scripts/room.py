@@ -72,12 +72,17 @@ def run():
 
     require(a.sender, "Specify your own paired name with --as before the command")
     require(store.path.is_file(), "Project not configured. Check -w and --home with status")
-    if a.cmd in ("send", "result", "ack"):
-        require(a.generation is None, "Use --as name:generation with send, result and ack")
+    if a.cmd in ("send", "result", "discuss", "discussion", "ack"):
+        require(a.generation is None, "Use --as name:generation with this command")
         if a.cmd == "ack":
             return contact.address(store, a.sender).acknowledge(a.delivery)
         return contact.command(store, a)
-    agent = store.agent(a.sender, a.generation)
+    if ":" in a.sender:
+        require(a.generation is None, "Specify the generation once")
+        agent = contact.address(store, a.sender)
+        a.generation = agent.version
+    else:
+        agent = store.agent(a.sender, a.generation)
     if a.cmd in chats.COMMANDS:
         return chats.command(agent, a)
     if a.cmd == "ask":

@@ -82,6 +82,8 @@ def _run(root, home, name, role, model, timeout, stop):
 
 
 def demo(model=None, timeout=150):
+    from .contact import Contact
+
     require(5 <= timeout <= 900, "demo timeout must be 5..900 seconds")
     ctx = mp.get_context("spawn")
     stop = ctx.Event()
@@ -104,45 +106,43 @@ def demo(model=None, timeout=150):
                 child.start()
                 children.append(child)
 
-            def collect(expected):
-                replies = {}
-                while set(replies) != set(expected):
-                    require(
-                        time.monotonic() < end,
-                        "Demo timeout waiting for " + str(set(expected) - set(replies)),
-                    )
-                    require(not any(p.exitcode for p in children), "Worker failed. Inspect stderr")
-                    for m in lead.receive("mean", wait=0.6)["messages"]:
-                        require(m["kind"] == "reply" and m["sender"] not in replies, "Unexpected response")
-                        replies[m["sender"]] = m["body"]
-                        lead.acknowledge(m["delivery"])
-                return replies
+            channel = Contact(lead)
 
-            lead.send_message(
+            def collect(key):
+                while time.monotonic() < end:
+                    require(not any(p.exitcode for p in children), "Worker failed. Inspect stderr")
+                    turn = channel.discussion("mean", key, wait=0.6)
+                    if turn["complete"]:
+                        for row in turn["results"]:
+                            lead.acknowledge(row["reply_delivery"])
+                        return {row["target"]: row["answer"] for row in turn["results"]}
+                raise RoomError("Demo timeout waiting for " + key)
+
+            channel.discuss(
                 "mean",
                 list(roles),
                 "Python mean(xs) uses sum(xs)/len(xs). For an empty list "
                 "it must raise ValueError. Propose a patch or a test in <= 50 words.",
                 key="first",
             )
-            first = collect(roles)
+            first = collect("first")
             for name, peer in (("design", "review"), ("review", "design")):
-                lead.send_message(
+                channel.discuss(
                     "mean",
                     [name],
                     "Review this other answer against the original requirement. "
                     "One concise sentence, mention ValueError: " + first[peer],
-                    round=2,
                     key=name,
                 )
-            second = collect(roles)
-            lead.close_discussion("mean", "Both independent contributions and cross-reviews received.")
+            second = {name: collect(name)[name] for name in roles}
+            history = channel.discussion("mean")["rounds"]
             return {
                 "mode": "ollama" if model else "protocol-fixture",
                 "model": model,
                 "workers": len(children),
                 "rounds": [first, second],
-                "messages": len(lead.get_history("mean")["messages"]),
+                "messages": sum(1 + int(path["confirmed"]) for turn in history for path in turn["results"]),
+                "topics": channel.discussion()["topics"],
             }
         finally:
             stop.set()

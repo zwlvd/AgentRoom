@@ -1,8 +1,20 @@
 # 协作分支
 
-## v0.7 脚本与多人提问
+## 多人或异步提问
 
-给每位成员分别用不同的 key，按各自状态收集意见，标明还没收到谁的回复。不要自动循环提问。先核对双方所在项目与配对。非原生邮箱需要对方自己领取。旧 MCP 没有 send 时可按下文使用已有授权的专用工具。MCP 明确缺少某项授权时，不得借脚本绕过。
+先核对项目和所有配对地址。每轮用一个 key，保留主题。下例假定已允许临时 Sidecar。收件人没有反重力时去掉该参数。普通邮箱需要接收方自己领取。MCP 缺少授权时不得借脚本绕过。
+
+```sh
+python -I "SKILL_DIR/scripts/room.py" -w "PROJECT" --as codex:1 discuss 空值 p43 "空输入怎么办？" --to cursor:1 antigravity:1 --temporary-sidecar
+python -I "SKILL_DIR/scripts/room.py" -w "PROJECT" --as codex:1 discussion 空值 p43 --wait 15
+python -I "SKILL_DIR/scripts/room.py" -w "PROJECT" --as codex:1 discussion
+python -I "SKILL_DIR/scripts/room.py" -w "PROJECT" --as codex:1 discussion 空值
+python -I "SKILL_DIR/scripts/room.py" -w "PROJECT" --as codex:1 discuss 空值 p44 "如何测试？" --to cursor:1
+```
+
+主题列表里的 unread 是还没有确认展示的回复数。详情按新到旧排列，可用 `--before` 加返回的 next_before 翻页。按人检查 results，每个已展示的答复单独 ack。投递结果不明时不换 key 重发。旧 MCP 没有 send 时可按下文使用已有授权的专用工具。
+
+## 单聊与展示确认
 
 脚本返回 reply_delivery 时，展示后用下列命令确认。已配对的 Codex 和反重力之间可以新建和追问独立讨论。查 App 监听用 `--as codex --generation 1 app-status antigravity --target-generation 1`。
 

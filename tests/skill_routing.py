@@ -92,6 +92,8 @@ def main():
         "list_agents",
         "send",
         "result",
+        "discuss",
+        "discussion",
         "list_chats",
         "report_status",
         "script_status",
@@ -102,7 +104,7 @@ def main():
     ]
     system = (
         "按技能选择下一步。script_status 表示脚本 status。report_status 表示报告状态并停止。"
-        "给出的 MCP 为 v0.7 精简配置。\n" + skill
+        "给出的 MCP 为 v0.8 精简配置。\n" + skill
     )
     for context, expected in (
         ("请问 Cursor 如何处理异常。项目 MCP 可用，尚未查询状态。", "list_agents"),
@@ -126,6 +128,17 @@ def main():
         ("刚才问 Cursor 的 a39 等待超时，查回复。", "result"),
         ("要追问刚才的反重力独立会话，无法确定标签，工具 list_chats 可用。", "list_chats"),
         ("刚才问 Cursor，已向用户展示答复，返回了 reply_delivery，尚未确认展示。", "acknowledge"),
+        (
+            "self=codex。一起问 Cursor 和反重力对方案的意见。cursor original=ready，antigravity original=allowed。",
+            "discuss",
+        ),
+        (
+            "self=codex。让 Cursor 在后台考虑空输入，我先继续工作，之后再查。cursor original=ready。",
+            "discuss",
+        ),
+        ("查询刚才多人讨论的进度，主题为空值，key 为 r2。", "discussion"),
+        ("找回上周的讨论主题列表。", "discussion"),
+        ("继续空值讨论，只让 Cursor 解释一下它上次的理由。cursor original=ready。", "discuss"),
     ):
         check("本项目 MCP list_agents 已核对项目和身份。" + context, expected, system, choices)
     print(f"{sum(checks)}/{len(checks)} choices matched. No actions executed.")

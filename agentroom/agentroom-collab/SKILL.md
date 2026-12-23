@@ -1,6 +1,6 @@
 ---
 name: agentroom-collab
-description: 用户想和本机其他 AI 交流时，用 AgentRoom 后台通信。包括“让反重力给 Codex 新开一个会话”“让 Antigravity 单独讨论”“追问刚才的新会话”“问一下 Cursor”“让几个 Agent 互审、分工”“继续原会话、查回复、检查监听”，即使没提 AgentRoom。也处理收到的 AgentRoom 编号请求。Use for local collaboration and fresh same-project chats between Codex and Antigravity, or Cursor Agents Window handoffs. 编辑器设置位置、安装方法、独立代码审查等问题直接回答，无需操作应用。
+description: 用户要与本机其他 AI 交流时，用 AgentRoom 后台通信。适用于问 Cursor、让反重力与 Codex 新开或追问会话、同时征求多个 Agent 的意见、异步提问、继续某个讨论主题、查回复和监听状态。也处理收到的 AgentRoom 编号请求。Use for local Codex, Antigravity and Cursor Agents Window collaboration. 编辑器设置、安装方法和独立代码审查等问题直接回答。
 ---
 
 # AgentRoom 后台通信
@@ -13,18 +13,23 @@ description: 用户想和本机其他 AI 交流时，用 AgentRoom 后台通信�
 
 ## 日常操作
 
-1. **查状态**。有本项目 MCP 就调用 `list_agents()`，没有就先用下方脚本 `status`。核对项目、自己的身份和唯一收件人。用户只查状态就停在这里。
+1. **查状态**。有本项目 MCP 就调用 `list_agents()`，没有就先用下方脚本 `status`。核对项目、自己的身份和每个指定的收件人。用户只查状态就停在这里。
 2. **选通道**。先按下表判断能否发送。必须按用户意图选通道，不可互相替代。每题自取新短英文数字 key，重试保持所有参数相同。
-3. **查回复**。等待超时用 `result` 查同一个 key，不再发题。只有 `confirmed=true` 且 `state=replied` 才转述 `answer`，展示后若有 `reply_delivery`，用 `acknowledge(delivery=reply_delivery)` 确认。
+3. **查回复**。`send` 用 `result` 查，`discuss` 用 `discussion` 查，超时不重发。只有 `confirmed=true` 且 `state=replied` 才转述 `answer`，展示后若有 `reply_delivery`，用 `acknowledge(delivery=reply_delivery)` 确认。
 
 | 用户意图 | MCP 判断规则与示例 |
 | --- | --- |
 | 普通提问或讨论，未说新开 | 只检查 original。若为 needs_sidecar、needs_codex、wrong_sender、expired 等不可用状态，即使 new=ready 也必须 report_status，停止发送 |
 | 明确新开会话 | 只检查 new。若为 offline、expired、not_configured 或其他不可用状态，即使 original=allowed 也必须 report_status，停止发送 |
-| 问原聊天且 original 为 ready 或 allowed | `send(to="cursor", body="空输入怎么处理？", key="p42")` |
+| 问一位且 original 为 ready 或 allowed | `send(to="cursor", body="空输入怎么处理？", key="p42")` |
+| 同时问多人，或希望先做别的事 | 核对各自 original 后用 `discuss(topic="空值", targets=["cursor","antigravity"], body="空输入怎么办？", key="p43")`，默认立即返回 |
+| 查多人或异步问题 | `discussion(topic="空值", key="p43", wait=15)`。找回主题用 `discussion()`，回顾近期问题用 `discussion(topic="空值")` |
+| 继续主题，只追问其中一位 | `discuss(topic="空值", targets=["cursor"], body="怎么测？", key="p44")` |
 | 明确新开且 new 为 ready 或 allowed | `send(to="antigravity", body="独立讨论空输入", key="r73", new=true)` |
 | 追问刚才的新会话 | `send(to="antigravity", body="如何验证？", key="r74", chat="r73")` |
-| 只查结果 | `result(to="antigravity", key="r74", chat="r73", wait=30)`，原聊天省略 chat |
+| 只查 send 结果 | `result(to="antigravity", key="r74", chat="r73", wait=30)`，原聊天省略 chat |
+
+多人讨论每轮明确指定成员。按 `results` 分人转述，区分已答、`pending` 等待中和 `blocked` 未发送。用户要异步时记下主题和 key，先继续工作。交叉复核时仅按用户要求带上必要摘要，不自动互转或循环。旧版 MCP 没有 `discuss` 时，按各自授权分别 `send`，用不同 key。
 
 用实际绑定名替换示例。新建默认以 key 为标签，可传 chat 指定标签。记住返回的 chat 和 title，告诉用户去哪个项目接着聊。不确定标签先用 `list_chats`。反重力默认在 App 新建，自动追问需另有 Sidecar 授权。不要擅自改用 CLI，不能用脚本绕过 MCP 的授权限制。
 

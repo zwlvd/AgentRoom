@@ -1,6 +1,6 @@
 """One project-scoped discussion API shared by MCP, CLI and the portable skill."""
 
-from . import app_chats, background, chats, standby
+from . import app_chats, background, chats, standby, topics
 from .room import content
 from .store import identifier, one, require, uid
 
@@ -59,7 +59,9 @@ class Contact:
 
     def _target(self, to, chat):
         target = self.agent.store.agent(identifier(to))
-        require(self.pinned is None or _matches(self.pinned, target), "Expired target binding")
+        if self.pinned is not None:
+            pins = self.pinned if isinstance(self.pinned, list) else [self.pinned]
+            require(any(_matches(pin, target) for pin in pins), "Expired target binding")
         for grant in (self.codex, self.sidecar, self.chat_target):
             if grant is not None and grant.name == to:
                 require(_matches(grant, target), "Target changed. Refresh the MCP configuration")
@@ -104,22 +106,39 @@ class Contact:
                 require(previous["body"] == body, "Key reused for another question")
                 row = previous
             else:
-                if target.binding["client"] == "cursor":
-                    sub = standby.current(db, to, target.version)
-                    if not sub:
-                        last = standby.last_inactive(db, to, target.version)
-                        return _blocked(to, key, last["state"] if last else "not_configured")
-                    if self.agent.name not in sub["senders"]:
-                        return _blocked(to, key, "wrong_sender")
-                    if sub["state"] != "ready":
-                        return _blocked(to, key, sub["state"])
-                    topic, number = sub["topic"], sub["sent"] + 1
-                else:
-                    topic, number = "direct-" + uid(), 1
-                    db.execute("INSERT INTO discussions(topic,owner) VALUES(?,?)", (topic, self.agent.name))
-                sent = self.agent._post(db, topic, [to], body, True, number, "request", key=key)
-                row = {"seq": sent["seq"], "delivery": sent["deliveries"][0]["id"]}
+                row = self._enqueue(db, target, body, key)
+                if "delivery" not in row:
+                    return row
         return self._answer(target, row, key, wait, dispatch=not previous)
+
+    def _enqueue(self, db, target, body, key, *, topic=None, number=1):
+        """Share the exact standby checks with group questions, before any transport is invoked."""
+        to = target.name
+        if target.binding["client"] == "cursor":
+            sub = standby.current(db, to, target.version)
+            if not sub:
+                last = standby.last_inactive(db, to, target.version)
+                return _blocked(to, key, last["state"] if last else "not_configured")
+            if self.agent.name not in sub["senders"]:
+                return _blocked(to, key, "wrong_sender")
+            if sub["state"] != "ready":
+                return _blocked(to, key, sub["state"])
+            topic, number = sub["topic"], sub["sent"] + 1
+        elif topic is None:
+            topic = "direct-" + uid()
+            db.execute("INSERT INTO discussions(topic,owner) VALUES(?,?)", (topic, self.agent.name))
+        else:
+            self.agent._open(db, topic)
+        sent = self.agent._post(db, topic, [to], body, True, number, "request", key=key)
+        return {"seq": sent["seq"], "delivery": sent["deliveries"][0]["id"]}
+
+    def discuss(self, topic, targets, body, key, wait=0):
+        """Ask 1..8 named peers in their original chats. Returns immediately by default. Same topic and fresh key for follow-ups. Retry unchanged. Never forwards previous replies."""
+        return topics.post(self, topic, targets, body, key, wait)
+
+    def discussion(self, topic=None, key=None, wait=0, limit=10, before=None):
+        """List topics, read a topic, or check your topic+key with wait=0..60. No resend. Only confirmed replies count. Pass next_before as before for older results."""
+        return topics.read(self.agent, topic, key, wait, limit, before)
 
     def _lookup(self, db, target, key):
         rows = db.execute(
@@ -214,10 +233,42 @@ def commands(sub, *, skill=False):
             )
         cmd.add_argument("--chat", help="Independent chat label")
         cmd.add_argument("--wait", type=float, default=0 if name == "result" else 45)
+    post = sub.add_parser("discuss", help="Ask selected original chats in one asynchronous round")
+    read = sub.add_parser("discussion", help="List topics, read a topic or look up one round")
+    for cmd in (post, read):
+        if not skill:
+            cmd.add_argument("sender", help="Your name:generation")
+        cmd.add_argument("--wait", type=float, default=0)
+    post.add_argument("topic")
+    post.add_argument("key")
+    post.add_argument("body")
+    post.add_argument("--to", nargs="+", required=True, help="One or more name:generation addresses")
+    post.add_argument("--temporary-sidecar", action="store_true", help="Allow one Antigravity App send")
+    read.add_argument("topic", nargs="?")
+    read.add_argument("key", nargs="?")
+    read.add_argument("--before", type=int)
+    read.add_argument("--limit", type=int, default=10)
 
 
 def command(store, args):
     sender = address(store, args.sender)
+    if args.cmd == "discussion":
+        return Contact(sender).discussion(args.topic, args.key, args.wait, args.limit, args.before)
+    if args.cmd == "discuss":
+        targets = [address(store, value) for value in args.to]
+        grants = {}
+        for peer in targets:
+            client = peer.binding["client"]
+            if client in ("antigravity", "codex"):
+                require(client not in grants, "Choose one original chat per native application")
+                grants[client] = peer
+        channel = Contact(
+            sender,
+            pinned=targets,
+            codex=grants.get("codex"),
+            sidecar=grants.get("antigravity") if args.temporary_sidecar else None,
+        )
+        return channel.discuss(args.topic, [t.name for t in targets], args.body, args.key, args.wait)
     target = address(store, args.target)
     client = target.binding["client"]
     read = args.cmd == "result"

@@ -41,7 +41,8 @@ async def exercise(store, prefix, choices):
             await peer.initialize()
             tools = await peer.list_tools()
             require(
-                {tool.name for tool in tools.tools} == {"list_agents", "send", "result", "acknowledge"},
+                {tool.name for tool in tools.tools}
+                == {"list_agents", "send", "result", "acknowledge", "discuss", "discussion"},
                 "Expected compact MCP",
             )
             clients[name] = peer

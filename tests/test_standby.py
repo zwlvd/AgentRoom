@@ -92,6 +92,29 @@ class StandbyTests(unittest.TestCase):
         with self.assertRaises(RoomError):
             self.send("past-budget")
 
+    def test_group_round_uses_existing_standby_and_separate_mailbox(self):
+        from agentroom.contact import Contact
+
+        self.start()
+        hook = self.pool.submit(self.hook, "stop")
+        self.ready()
+        channel = Contact(self.lead)
+        sent = channel.discuss("评审", ["cu", "other"], "question", "p1")
+        prompt = hook.result(timeout=4)["followup_message"]
+        self.assertIn("[评审]", prompt)
+        delivery = sent["results"][0]["delivery"]
+        self.assertIn("AR-" + delivery, prompt)
+        self.assertFalse(self.cu.receive()["messages"])
+        self.hook("beforeSubmitPrompt", prompt=prompt)
+        self.hook("afterAgentResponse", text="AR-" + delivery + " cursor answer")
+        self.assertEqual(channel.discussion("评审", "p1")["pending"], ["other"])
+        other = self.s.agent("other")
+        other.reply(other.receive()["messages"][0]["delivery"], "mail answer")
+        answers = channel.discussion("评审", "p1")["results"]
+        self.assertEqual([a["answer"] for a in answers], ["cursor answer", "mail answer"])
+        self.assertEqual(self.state()["sent"], 1)
+        self.assertFalse(self.lead.receive()["messages"])
+
     def test_shared_waiter_only_accepts_named_current_bindings(self):
         standby.start(self.cu, "demo", "lead", 60, 3, window=5, also=["other"])
         other = self.s.agent("other")

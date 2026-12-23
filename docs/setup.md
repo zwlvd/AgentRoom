@@ -22,6 +22,41 @@ python -m agentroom skill-install --zip "agentroom-collab.zip"
 python -I "SKILL_DIR/scripts/room.py" -w "PROJECT" status
 ```
 
+## v0.8 多人讨论
+
+**试用时保留正在使用的版本。** 用独立源码目录运行 `python -m agentroom demo --timeout 30` 即可体验临时项目。若需单独测试 Skill，可用 `python -m agentroom skill-install --zip preview.zip` 导出到新文件，在单独目录解压运行。请在测试项目指定独立的 `--home`，放到项目根目录之外。避免替换运行中的安装、钩子或用户级 Skill。
+
+已配对的项目先用 `list_agents()` 查原聊天能力。多人提问沿用原聊天授权。单个收件人想异步回复，也可以用这套接口。下例在两位都可联系时运行。
+
+```python
+discuss(topic="空值", targets=["cursor", "antigravity"], body="空输入怎么办？", key="p1")
+discussion(topic="空值", key="p1", wait=15)
+discuss(topic="空值", targets=["cursor"], body="怎样覆盖边界条件？", key="p2")
+discussion(topic="空值")
+discussion()
+```
+
+| 操作 | 行为 |
+| --- | --- |
+| 提问 | 主题支持中文，1 至 80 个可打印字符。每题明确列出 1 至 8 个绑定名，正文中的 @ 不会发消息。每个发件人在当前绑定中使用新的短英文数字 key。 |
+| 等待 | 默认不等待。提供 `wait` 时整轮共用 0 至 60 秒等待时间。查同一题用 `discussion(topic, key)`。调用方退出也能稍后再查。 |
+| 收答 | `results` 每人一项。只展示 `confirmed=true` 的答案，展示后分别 `acknowledge(delivery=reply_delivery)`。`complete=true` 表示当前可见的收件人都已答复。 |
+| 缺席 | `pending` 表示还在等。`blocked` 表示因忙碌或监听未就绪等原因未发出，见各自 reason。没有有效授权、绑定变更或地址错误时整轮拒绝。取消、撤销和结果不确定时先核对原会话，不自动重发。 |
+| 续聊 | 保留 topic，换 key，每轮显式指定收件人。新收件人不会自动收到历史。对方可在同名主题另起一轮向你提问。 |
+| 查历史 | `discussion()` 只给主题和计数，unread 按未确认展示的回复计算。`discussion(topic)` 从最新一轮向前列出自己发起的问答和自己已接收的提问，接收方看不到同轮他人答案。默认 10 项，limit 可取 1 至 20，用 next_before 作为下一页的 before。 |
+
+CLI 和便携 Skill 都要求使用状态中返回的地址。下例假定反重力原聊天已允许临时 Sidecar。完整 CLI 使用下列命令，脚本示例见[协作参考](../agentroom/agentroom-collab/references/team.md)。
+
+```sh
+agentroom discuss codex:1 空值 p1 "空输入怎么办？" --to cursor:1 antigravity:1 --temporary-sidecar
+agentroom discussion codex:1 空值 p1 --wait 15
+agentroom discuss codex:1 空值 p2 "怎样测试？" --to cursor:1
+agentroom discussion codex:1 空值
+agentroom discussion codex:1
+```
+
+这些主题是 AgentRoom 的问答记录。要在对方应用新开独立聊天，仍用 `send(new=true)`。旧服务只有单聊工具时可分别使用 `send` 和 `result`。
+
 ## v0.7 日常通信
 
 首次接入先完成[工作区绑定](#1-选择项目与主线程)和[客户端配对](#2-配对-cursor-和-antigravity)。以下示例假定三端使用同一项目和状态目录，绑定名为 codex、antigravity、cursor。**先用 `agentroom status codex` 或 MCP 的 `list_agents` 核对实际名字与代次。** 状态查询不启动模型、不发测试题。
@@ -48,7 +83,7 @@ agentroom config cursor mcp --allow-codex codex --allow-sidecar antigravity
 2. `send(to="cursor", body="空输入怎么处理？", key="m12")` 默认问原聊天。显式传 `new=true` 开新聊天，若省略 `chat` 就以 key 为标签。之后只传 `chat` 和新 key 来追问。需要找回独立会话时用 `list_chats()`。收到 `sent=false` 表示此次未投递。
 3. `result(to="cursor", key="m12", wait=30)` 只查该请求。独立聊天还须传 `chat`。默认查询立即返回，发题默认等 45 秒。等待参数只约束提交后等答案的时间，客户端启动和 Sidecar 注册可能额外耗时。已确认并展示的原聊天回答用 `acknowledge(delivery=reply_delivery)` 确认。独立聊天无此回执。
 
-同一发件人每条原聊天问题使用不同 key，独立会话内每轮使用不同 key。建议模型代选编号。不要因超时换 key 或切换目标。原参数重试只读已有投递，未确认的结果不能当作答案。多人问题分别发给各端，并说明哪些人尚未回复。后台不可用不会自动改投 CLI 或桌面。
+同一发件人每条原聊天问题使用不同 key，独立会话内每轮使用不同 key。建议模型代选编号。不要因超时换 key 或切换目标。原参数重试只读已有投递，未确认的结果不能当作答案。v0.7 的多人问题分别发给各端，v0.8 可用 `discuss` 一次提交。后台不可用不会自动改投 CLI 或桌面。
 
 ### 命令行示例
 

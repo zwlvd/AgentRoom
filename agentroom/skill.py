@@ -28,6 +28,7 @@ MODULES = (
     "sidecar",
     "standby",
     "store",
+    "topics",
 )
 
 
