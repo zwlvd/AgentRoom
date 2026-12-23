@@ -56,7 +56,7 @@ class ContactTests(unittest.TestCase):
         self.assertNotIn("--simple", config("--full"))
         self.assertEqual(
             set(mcp.methods(self.cu, simple=True)),
-            {"send", "result", "list_agents", "acknowledge", "discuss", "discussion"},
+            {"send", "result", "list_agents", "acknowledge", "discuss", "discussion", "handoff", "report"},
         )
         self.assertIn("assign_task", mcp.methods(self.cu))
         with self.assertRaises(RoomError):

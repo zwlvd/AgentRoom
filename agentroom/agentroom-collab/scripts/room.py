@@ -72,7 +72,7 @@ def run():
 
     require(a.sender, "Specify your own paired name with --as before the command")
     require(store.path.is_file(), "Project not configured. Check -w and --home with status")
-    if a.cmd in ("send", "result", "discuss", "discussion", "ack"):
+    if a.cmd in ("send", "result", "discuss", "discussion", "ack", "report", "handoff"):
         require(a.generation is None, "Use --as name:generation with this command")
         if a.cmd == "ack":
             return contact.address(store, a.sender).acknowledge(a.delivery)

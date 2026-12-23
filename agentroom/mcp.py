@@ -26,7 +26,7 @@ TOOLS = (
 )
 ARRAYS = {"scope", "depends", "targets"}
 INTEGERS = {"seq", "after", "before", "round", "limit", "ttl"}
-BOOLS = {"replay", "needs_reply", "new"}
+BOOLS = {"replay", "needs_reply", "new", "wake", "preview"}
 NUMBERS = {"wait", "deadline"}
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
@@ -37,7 +37,8 @@ def methods(agent, sidecar=None, codex=None, chat_target=None, *, simple=False):
     tools = {name: getattr(agent, name) for name in TOOLS}
     channel = Contact(agent, sidecar, codex, chat_target)
     tools.update(list_agents=channel.list_agents, send=channel.send, result=channel.result)
-    tools.update(discuss=channel.discuss, discussion=channel.discussion)
+    tools.update(discuss=channel.discuss, discussion=channel.discussion, report=channel.report)
+    tools["handoff"] = channel.handoff
     if chat_target is not None:
         from . import chats
 
@@ -139,7 +140,17 @@ def methods(agent, sidecar=None, codex=None, chat_target=None, *, simple=False):
     if simple:
         return {
             k: tools[k]
-            for k in ("list_agents", "send", "result", "discuss", "discussion", "list_chats", "acknowledge")
+            for k in (
+                "list_agents",
+                "send",
+                "result",
+                "discuss",
+                "discussion",
+                "report",
+                "handoff",
+                "list_chats",
+                "acknowledge",
+            )
             if k in tools
         }
     return tools

@@ -21,6 +21,8 @@ MODULES = (
     "codex",
     "codex_observer",
     "contact",
+    "dialogue",
+    "handoff",
     "listener",
     "mcp",
     "native",

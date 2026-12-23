@@ -4,7 +4,7 @@ import sqlite3
 import subprocess
 import time
 
-from . import background, chats, native
+from . import background, chats, dialogue, native
 from .room import content
 from .store import ACTIVE, identifier, one, require, uid
 
@@ -20,6 +20,7 @@ def _tables(db):
         PRIMARY KEY(turn,name))""")
     db.execute("""CREATE INDEX IF NOT EXISTS topic_history
         ON discussion_rounds(sender,generation,topic,id)""")
+    dialogue.tables(db)
 
 
 def _title(topic):
@@ -67,19 +68,23 @@ def _enqueue(channel, db, target, topic, body):
     number = prior["round"] + 1 if thread else 1
     # The user-visible topic travels as data, never as a native routing instruction.
     if needs_worker or client == "cursor":
-        body = f"[{topic}]\n{body}"
+        body = f"[讨论][{topic}]\n{body}"
     row = channel._enqueue(db, target, body, "round-" + uid(), topic=thread, number=number)
     if "delivery" not in row:
         return None, row["state"], None
     return row["delivery"], None, "starting" if needs_worker else None
 
 
-def post(channel, topic, targets, body, key, wait):
+def post(channel, topic, targets, body, key, wait, *, answer_to=None, kind="ask", notify="off", wake=False):
     actor = channel.agent
     _title(topic)
     content(body)
     identifier(key)
     chats._wait(wait)
+    dialogue.options(kind, answer_to, 0, notify, wake)
+    require(not wake or actor.binding["client"] == "codex", "Use updates instead of native wake on this host")
+    if answer_to is not None:
+        identifier(answer_to)
     require(isinstance(targets, list) and 1 <= len(targets) <= 8, "Specify 1..8 peers")
     names = sorted(identifier(name) for name in targets)
     require(len(set(names)) == len(names), "Duplicate target")
@@ -94,6 +99,7 @@ def post(channel, topic, targets, body, key, wait):
             (actor.name, actor.version, key),
         ).fetchone()
         if row:
+            dialogue.validate_retry(db, row["id"], kind, answer_to, notify, wake)
             previous = db.execute(
                 "SELECT name,generation FROM discussion_peers WHERE turn=? ORDER BY name", (row["id"],)
             )
@@ -103,13 +109,20 @@ def post(channel, topic, targets, body, key, wait):
                 "Key reused for another discussion or pairing",
             )
         else:
+            depth, outgoing = 0, body
+            if answer_to:
+                depth, outgoing = dialogue.followup(db, actor, topic, peers, answer_to, body)
             turn = db.execute(
                 """INSERT INTO discussion_rounds(sender,generation,topic,request_key,body,created)
                    VALUES(?,?,?,?,?,?)""",
                 (actor.name, actor.version, topic, key, body, time.time()),
             ).lastrowid
+            db.execute(
+                "INSERT INTO discussion_options VALUES(?,?,?,?,?,?)",
+                (turn, *dialogue.options(kind, answer_to, depth, notify, wake)),
+            )
             for peer in peers:
-                delivery, blocked, job = _enqueue(channel, db, peer, topic, body)
+                delivery, blocked, job = _enqueue(channel, db, peer, topic, outgoing)
                 db.execute(
                     "INSERT INTO discussion_peers VALUES(?,?,?,?,?,?)",
                     (turn, peer.name, peer.version, delivery, blocked, job),
@@ -219,7 +232,7 @@ def _snapshot(actor, params):
         if params["topic"] is None:
             return _list(db, params)
         # Page whole rounds, never a subset of a round's targets.
-        return _query(
+        rows = _query(
             db,
             """
             WITH visible AS (SELECT r.id """
@@ -238,11 +251,13 @@ def _snapshot(actor, params):
             + " AND r.id IN visible ORDER BY r.id DESC,p.name",
             params,
         )
+        return dialogue.decorate(db, rows)
 
 
 def _collect(actor, rows):
     rounds = {}
     for row in rows:
+        options = row.get("options", {})
         turn = rounds.setdefault(
             row["id"],
             {
@@ -250,6 +265,11 @@ def _collect(actor, rows):
                 "results": [],
                 "pending": [],
                 "blocked": [],
+                "needs_input": [],
+                "kind": options.get("kind", "ask"),
+                "answer_to": options.get("parent"),
+                "depth": options.get("depth", 0),
+                "notify": options.get("notify", "off"),
                 "complete": True,
             },
         )
@@ -263,9 +283,25 @@ def _collect(actor, rows):
         }
         if row["delivery"]:
             result["delivery"] = row["delivery"]
+        if row.get("progress"):
+            result["progress"] = row["progress"]
         if state == "replied":
             require(row["answer"] is not None and row["reply_delivery"], "Mismatched reply")
-            result["answer"] = row["answer"]
+            if row.get("signal"):
+                continued = row.get("continued_by")
+                result.update(
+                    kind=row["signal"],
+                    state="continued" if continued else "needs_input",
+                    confirmed=False,
+                    question=row["question"],
+                    continued_by=continued,
+                    can_continue=not continued and turn["depth"] < dialogue.MAX_FOLLOWUPS,
+                )
+                turn["complete"] = False
+                if not continued:
+                    turn["needs_input"].append(name)
+            else:
+                result.update(kind="reply", answer=row["answer"])
             if row["sender"] == actor.name:
                 result["reply_delivery"] = row["reply_delivery"]
                 result["shown"] = row["shown"] is not None
@@ -318,7 +354,12 @@ def read(actor, topic=None, key=None, wait=0, limit=10, before=None):
                 native.reconcile(actor, label)
             rows = _snapshot(actor, {**params, "size": limit})
         rounds = _collect(actor, rows)
-        if key is None or not rounds[0]["pending"] or time.monotonic() >= deadline:
+        if (
+            key is None
+            or not rounds[0]["pending"]
+            or rounds[0]["needs_input"]
+            or time.monotonic() >= deadline
+        ):
             break
         time.sleep(min(0.25, max(0, deadline - time.monotonic())))
 

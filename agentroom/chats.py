@@ -39,14 +39,18 @@ def _tables(db):
 
 
 def _surface(db, sender, target, chat):
+    from .handoff import label
+
+    topic = label(db, sender.name, chat)
+    meta = {"kind": "handoff", "topic": topic} if topic else {}
     if target.binding["client"] == "codex":
-        return {"surface": "codex"}
+        return {"surface": "codex", **meta}
     if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='app_chats'").fetchone():
         row = db.execute(
             "SELECT title FROM app_chats WHERE sender=? AND chat=?", (sender.name, chat)
         ).fetchone()
         if row:
-            return {"surface": "app", "title": row["title"]}
+            return {"surface": "app", "title": row["title"], **meta}
     return {"surface": "cli"}
 
 
@@ -135,7 +139,9 @@ def status(sender, target, chat, key, wait=0):
         time.sleep(min(0.4, remaining))
 
 
-def ask(sender, target, chat, body, key, wait=45, *, create, surface="auto", temporary_sidecar=False):
+def ask(
+    sender, target, chat, body, key, wait=45, *, create, surface="auto", temporary_sidecar=False, handoff=None
+):
     """Reserve one turn before starting the native client. Replays only read the reservation."""
     check_pair(sender, target)
     identifier(chat)
@@ -157,6 +163,8 @@ def ask(sender, target, chat, body, key, wait=45, *, create, surface="auto", tem
             "SELECT round,body FROM chat_turns WHERE sender=? AND chat=? AND request_key=?", (*where, key)
         ).fetchone()
         if prior:
+            if create:
+                require(_surface(db, sender, target, chat).get("topic") == handoff, "Different handoff")
             require(
                 prior["body"] == body and (prior["round"] == 1) == create, "Key reused for another request"
             )
@@ -169,6 +177,10 @@ def ask(sender, target, chat, body, key, wait=45, *, create, surface="auto", tem
                 )
                 number = 1
                 via_listener = app_chats.reserve(db, sender, target, chat, surface)
+                if handoff is not None:
+                    from .handoff import register
+
+                    register(db, sender.name, chat, handoff)
             else:
                 require(current, "Unknown chat. Start it explicitly with new_chat")
                 last = one(

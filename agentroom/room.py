@@ -285,6 +285,10 @@ class Agent:
                 "UPDATE deliveries SET state=?, answer=? WHERE id=?",
                 ("late" if late else "replied", result["seq"], delivery),
             )
+            if not late:
+                from . import dialogue
+
+                dialogue.record(db, delivery, body)
             return result
 
     def get_history(self, topic, after=0, round=None, participant=None, seq=None, task=None, limit=100):

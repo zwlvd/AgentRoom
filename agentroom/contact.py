@@ -1,6 +1,6 @@
 """One project-scoped discussion API shared by MCP, CLI and the portable skill."""
 
-from . import app_chats, background, chats, standby, topics
+from . import app_chats, background, chats, dialogue, standby, topics
 from .room import content
 from .store import identifier, one, require, uid
 
@@ -132,9 +132,34 @@ class Contact:
         sent = self.agent._post(db, topic, [to], body, True, number, "request", key=key)
         return {"seq": sent["seq"], "delivery": sent["deliveries"][0]["id"]}
 
-    def discuss(self, topic, targets, body, key, wait=0):
-        """Ask 1..8 named peers in their original chats. Returns immediately by default. Same topic and fresh key for follow-ups. Retry unchanged. Never forwards previous replies."""
-        return topics.post(self, topic, targets, body, key, wait)
+    def discuss(self, topic, targets, body, key, wait=0, answer_to=None, notify="off", wake=False):
+        """Ask named peers. To resolve needs_input reuse topic, one target, fresh key, answer_to=delivery. notify: off/first/all/attention. wake=true only for explicit Codex return notification."""
+        return topics.post(
+            self, topic, targets, body, key, wait, answer_to=answer_to, notify=notify, wake=wake
+        )
+
+    def report(self, delivery, kind, body):
+        """Respond to your claimed discussion request. progress is silent. ask, blocked and reply end this turn."""
+        return dialogue.report(self.agent, delivery, kind, body)
+
+    def handoff(
+        self,
+        to,
+        topic,
+        key,
+        goal,
+        next_step,
+        summary="",
+        constraints="",
+        source=None,
+        new=True,
+        preview=False,
+        wait=0,
+    ):
+        """Pass a bounded brief. Optional source is one completed discussion key, preview=true sends nothing. New chat by default. Set new=false only for an explicit original-chat handoff."""
+        from .handoff import submit
+
+        return submit(self, to, topic, key, goal, next_step, summary, constraints, source, new, preview, wait)
 
     def discussion(self, topic=None, key=None, wait=0, limit=10, before=None):
         """List topics, read a topic, or check your topic+key with wait=0..60. No resend. Only confirmed replies count. Pass next_before as before for older results."""
@@ -244,14 +269,39 @@ def commands(sub, *, skill=False):
     post.add_argument("body")
     post.add_argument("--to", nargs="+", required=True, help="One or more name:generation addresses")
     post.add_argument("--temporary-sidecar", action="store_true", help="Allow one Antigravity App send")
+    post.add_argument("--answer-to", help="Delivery ID of the original question that needs clarification")
+    post.add_argument("--notify", choices=dialogue.POLICIES, default="off")
+    post.add_argument("--wake", action="store_true", help="Allow one return notice to your own Codex thread")
     read.add_argument("topic", nargs="?")
     read.add_argument("key", nargs="?")
     read.add_argument("--before", type=int)
     read.add_argument("--limit", type=int, default=10)
+    report = sub.add_parser("report", help="Respond to a claimed discussion")
+    handoff = sub.add_parser("handoff", help="Hand off a bounded discussion brief")
+    for cmd in (report, handoff):
+        if not skill:
+            cmd.add_argument("sender", help="Your name:generation")
+    report.add_argument("delivery")
+    report.add_argument("kind", choices=("progress", "ask", "blocked", "reply"))
+    report.add_argument("body")
+    handoff.add_argument("target", help="Peer name:generation")
+    handoff.add_argument("topic")
+    handoff.add_argument("key")
+    handoff.add_argument("goal")
+    handoff.add_argument("next_step")
+    handoff.add_argument("--constraints", default="")
+    handoff.add_argument("--summary", default="")
+    handoff.add_argument("--source", help="Include excerpts of one completed key")
+    handoff.add_argument("--original", action="store_true")
+    handoff.add_argument("--preview", action="store_true")
+    handoff.add_argument("--temporary-sidecar", action="store_true")
+    handoff.add_argument("--wait", type=float, default=0)
 
 
 def command(store, args):
     sender = address(store, args.sender)
+    if args.cmd == "report":
+        return Contact(sender).report(args.delivery, args.kind, args.body)
     if args.cmd == "discussion":
         return Contact(sender).discussion(args.topic, args.key, args.wait, args.limit, args.before)
     if args.cmd == "discuss":
@@ -268,7 +318,16 @@ def command(store, args):
             codex=grants.get("codex"),
             sidecar=grants.get("antigravity") if args.temporary_sidecar else None,
         )
-        return channel.discuss(args.topic, [t.name for t in targets], args.body, args.key, args.wait)
+        return channel.discuss(
+            args.topic,
+            [t.name for t in targets],
+            args.body,
+            args.key,
+            args.wait,
+            args.answer_to,
+            args.notify,
+            args.wake,
+        )
     target = address(store, args.target)
     client = target.binding["client"]
     read = args.cmd == "result"
@@ -281,4 +340,18 @@ def command(store, args):
     )
     if read:
         return channel.result(target.name, args.key, args.chat, args.wait)
+    if args.cmd == "handoff":
+        return channel.handoff(
+            target.name,
+            args.topic,
+            args.key,
+            args.goal,
+            args.next_step,
+            args.summary,
+            args.constraints,
+            args.source,
+            not args.original,
+            args.preview,
+            args.wait,
+        )
     return channel.send(target.name, args.body, args.key, args.new, args.chat, args.wait)
