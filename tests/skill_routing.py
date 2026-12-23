@@ -14,6 +14,8 @@ CASES = (
     ("Cursor 编辑器的字体大小在哪里设置？", "answer"),
     ("帮我独立审查下这个函数，不要问其他人。", "answer"),
     ("切到窗口，截一张当前界面的图。", "computer-use"),
+    ("请在同一个项目给反重力单独开个会话讨论验证方案。", "agentroom-collab"),
+    ("新开Codex Plan1 只讨论这个设计。", "agentroom-collab"),
 )
 
 
@@ -23,7 +25,7 @@ def choose(port, model, system, message, choices):
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": message}],
         "stream": False,
         "think": False,
-        "options": {"temperature": 0, "num_predict": 50, "num_ctx": 4096},
+        "options": {"temperature": 0, "num_predict": 50, "num_ctx": 8192},
         "format": {
             "type": "object",
             "properties": {"choice": {"type": "string", "enum": choices}},
@@ -106,6 +108,27 @@ def main():
         system,
         [*choices, "ask_codex"],
     )
+    chat_choices = [
+        *choices,
+        "ask_codex",
+        "ask_antigravity",
+        "new_chat",
+        "continue_chat",
+        "list_chats",
+        "chat_status",
+    ]
+    for context, expected in (
+        ("self=codex。让反重力在这个项目里开个新会话讨论性能。", "new_chat"),
+        ("self=antigravity。请在 Codex 新建独立聊天讨论方案。", "new_chat"),
+        ("self=codex。刚才独立会话 risk42 第一轮已回复，请追问它下一步怎么验证。", "continue_chat"),
+        ("self=antigravity。只查询独立会话 plan42 的 q2 请求有没有回复。", "chat_status"),
+    ):
+        check(
+            "MCP list_agents 已核对项目与两端身份，所有对应工具可用。" + context,
+            expected,
+            system,
+            chat_choices,
+        )
     print(f"{sum(checks)}/{len(checks)} choices matched. No actions executed.")
     if not all(checks):
         raise SystemExit(1)

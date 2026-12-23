@@ -11,7 +11,11 @@ NAME = "agentroom-collab"
 ASSETS = ("SKILL.md", "agents/openai.yaml", "references/team.md", "scripts/room.py")
 MODULES = (
     "__init__",
+    "antigravity",
     "background",
+    "chat_hosts",
+    "chat_worker",
+    "chats",
     "codex",
     "codex_observer",
     "listener",

@@ -102,6 +102,10 @@ def unreserve(agent, delivery):
 
 def executable(name):
     path = shutil.which(name)
+    if name == "agy" and not path and os.name == "nt":
+        candidate = Path.home() / "AppData/Local/agy/bin/agy.exe"
+        if candidate.is_file():
+            path = str(candidate)
     if name == "codex" and os.name == "nt" and (not path or Path(path).suffix.lower() != ".exe"):
         # A peer application may not inherit the desktop client's private PATH.
         ps = (
@@ -319,7 +323,7 @@ def _accept(agent, delivery):
         )
 
 
-def hook(agent, data, follow=False, codex_target=None):
+def hook(agent, data, follow=False, codex_target=None, chat_target=None):
     """Ignore other chats, child tasks, incomplete outputs and non-protocol content."""
     b = agent.binding
     cursor = b["client"] == "cursor"
@@ -348,13 +352,13 @@ def hook(agent, data, follow=False, codex_target=None):
         elif (
             event == "PreInvocation"
             and b["client"] == "antigravity"
-            and codex_target
+            and (codex_target or chat_target)
             and data.get("invocationNum") == 0
             and not data.get("continuationActive")
         ):
             from .codex import from_antigravity
 
-            return from_antigravity(agent, codex_target, data.get("lastUserInput") or "")
+            return from_antigravity(agent, codex_target, data.get("lastUserInput") or "", chat_target)
         return {}
     if cursor and event == "afterAgentResponse":
         answer = data.get("text", "")
@@ -415,8 +419,20 @@ def command(store):
     ]
 
 
-def config(agent, kind, follow=False, allow_sidecar=None, *, standby=False, allow_codex=None):
+def config(
+    agent, kind, follow=False, allow_sidecar=None, *, standby=False, allow_codex=None, allow_chat=None
+):
     args = [*command(agent.store), kind, agent.name, "--generation", str(agent.version)]
+    if allow_chat:
+        from .chats import check_pair
+
+        require(
+            kind == "mcp" or (kind == "hook" and agent.binding["client"] == "antigravity"),
+            "New chats require MCP or the Antigravity project hook",
+        )
+        peer = agent.store.agent(allow_chat)
+        check_pair(agent, peer)
+        args.extend(["--chat", peer.name, str(peer.version)])
     if allow_codex:
         require(
             kind == "mcp" or (kind == "hook" and agent.binding["client"] == "antigravity"),
@@ -444,7 +460,7 @@ def config(agent, kind, follow=False, allow_sidecar=None, *, standby=False, allo
     if follow:
         args.append("--follow")
     settings = hook_config(agent.binding["client"], args, follow)
-    if allow_codex:
+    if allow_codex or allow_chat:
         settings["agentroom"]["PreInvocation"][0]["timeout"] = 95
     if standby:
         require(agent.binding["client"] == "cursor" and follow, "Standby requires a Cursor follow hook")

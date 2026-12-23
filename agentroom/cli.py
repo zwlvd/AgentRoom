@@ -9,7 +9,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import __version__, mcp, native
+from . import __version__, chats, mcp, native
 from .store import CLIENTS, Store, require
 
 
@@ -19,6 +19,7 @@ def parser():
     p.add_argument("-w", "--workspace", default=".")
     p.add_argument("--home", help="State directory outside the workspace")
     sub = p.add_subparsers(dest="cmd", required=True)
+    chats.commands(sub)
     sub.add_parser("doctor", help="Check local executables without reading chat histories")
     sub.add_parser("events", help="Show recent transport metadata without prompts or responses")
     sub.add_parser("skill-path", help="Locate the bundled AgentRoom skill source")
@@ -120,6 +121,9 @@ def parser():
             )
         if action == "config":
             c.add_argument(
+                "--allow-chat", metavar="TARGET", help="Allow new same-project discussions with one peer"
+            )
+            c.add_argument(
                 "--allow-codex", metavar="TARGET", help="Allow questions to one paired Codex thread"
             )
             c.add_argument(
@@ -132,6 +136,7 @@ def parser():
                 help="Opt in to the MCP wake tool for one paired Antigravity App chat",
             )
         if action in ("mcp", "hook"):
+            c.add_argument("--chat", nargs=2, metavar=("TARGET", "GENERATION"), help="Pin a new-chat target")
             c.add_argument(
                 "--codex", nargs=2, metavar=("TARGET", "GENERATION"), help="Pin a Codex question target"
             )
@@ -185,7 +190,7 @@ def parser():
 
 
 def doctor():
-    programs = {p: shutil.which(p) for p in ("codex", "cursor", "agentapi", "ollama")}
+    programs = {p: shutil.which(p) for p in ("codex", "cursor", "agy", "agentapi", "ollama")}
     for client in ("cursor", "antigravity"):
         exe = Path.home() / "AppData/Local/Programs" / client / f"{client}.exe"
         if exe.is_file():
@@ -224,6 +229,8 @@ def run(a):
     if a.cmd == "bind":
         return store.bind(a.name, a.client, a.session, a.instance, a.replace)
     agent = store.agent(a.name, getattr(a, "generation", None))
+    if a.cmd in chats.COMMANDS:
+        return chats.command(agent, a)
     if a.cmd == "ask-codex":
         from .codex import ask
 
@@ -257,11 +264,18 @@ def run(a):
     if a.cmd == "mcp":
         target = store.agent(a.sidecar[0], int(a.sidecar[1])) if a.sidecar else None
         codex = store.agent(a.codex[0], int(a.codex[1])) if a.codex else None
-        mcp.serve(agent, target, codex)
+        chat = store.agent(a.chat[0], int(a.chat[1])) if a.chat else None
+        mcp.serve(agent, target, codex, chat)
         return None
     if a.cmd == "hook":
-        return native.hook(agent, json.load(sys.stdin.buffer), a.follow, a.codex)
+        return native.hook(agent, json.load(sys.stdin.buffer), a.follow, a.codex, a.chat)
     if a.cmd == "config":
+        require(
+            not a.allow_chat
+            or a.kind in ("mcp", "toml")
+            or (a.kind == "hook" and agent.binding["client"] == "antigravity"),
+            "New chats require MCP or the Antigravity project hook",
+        )
         require(
             not a.allow_codex
             or a.kind in ("mcp", "toml")
@@ -281,16 +295,22 @@ def run(a):
                 [*native.command(store), "listen", agent.name, "--generation", str(agent.version)]
             )
         if a.kind == "toml":
-            server = native.config(agent, "mcp", allow_sidecar=a.allow_sidecar, allow_codex=a.allow_codex)[
-                "mcpServers"
-            ]["agentroom"]
+            server = native.config(
+                agent,
+                "mcp",
+                allow_sidecar=a.allow_sidecar,
+                allow_codex=a.allow_codex,
+                allow_chat=a.allow_chat,
+            )["mcpServers"]["agentroom"]
             return (
                 "[mcp_servers.agentroom]\ncommand = "
                 + json.dumps(server["command"], ensure_ascii=False)
                 + "\nargs = "
                 + json.dumps(server["args"], ensure_ascii=False)
             )
-        return native.config(agent, a.kind, a.follow, a.allow_sidecar, allow_codex=a.allow_codex)
+        return native.config(
+            agent, a.kind, a.follow, a.allow_sidecar, allow_codex=a.allow_codex, allow_chat=a.allow_chat
+        )
     if a.cmd == "call":
         return mcp.call(agent, a.tool, json.loads(a.args) if a.args != "-" else json.load(sys.stdin.buffer))
     if a.cmd == "send":

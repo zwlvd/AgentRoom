@@ -22,6 +22,51 @@ python -m agentroom skill-install --zip "agentroom-collab.zip"
 python -I "SKILL_DIR/scripts/room.py" -w "PROJECT" status
 ```
 
+## 同项目新会话
+
+先按下文配对 Codex 和 Antigravity。使用相同的项目根目录和状态目录，核对 `list_agents` 返回的名称与 generation。下面以双方都是第 1 代绑定为例。发起方只提交讨论题，新会话不会自动携带原聊天记录或代替用户批准工具。将问题所需的背景一并写清楚。模型使用量计入各客户端账户。
+
+| 目标 | 准备与实际位置 |
+| --- | --- |
+| Codex | 需已登录的本机 Codex CLI。通过 [App Server](https://developers.openai.com/codex/app-server/) 的 `thread/start` 指定项目目录和只读沙箱，收到答复后尝试命名为 `AgentRoom · 标签`。追问使用原 ID。 |
+| Antigravity | 需已登录的 [agy CLI](https://antigravity.google/docs/cli/headless/) 和 [项目 UUID](https://antigravity.google/docs/projects/?tab=cli)。配对时将项目 UUID 设为 `--instance`。只接受本机项目清单中能核对的单个本地根目录。新聊天在本地 CLI 历史中，桌面 App 可能无法读取。使用 `--sandbox`，权限仍由客户端决定。 |
+
+### MCP 与项目钩子
+
+可只安装 Skill 走本机脚本。希望在 MCP 直接看到新会话工具时，分别在发起方生成如下配置，合并到对应项目，重载该服务。以下命令均只输出配置。原有 `--allow-sidecar` 和 `--allow-codex` 单独使用时不会授予 MCP 新建会话的能力。可按需保留原参数。
+
+```sh
+agentroom config codex toml --allow-chat antigravity
+agentroom config antigravity mcp --allow-chat codex
+agentroom config antigravity hook --allow-codex codex --allow-chat codex
+```
+
+第三行给反重力 App 原聊天生成可选的项目钩子。按下文说明合并进 `.agents/hooks.json`。钩子核对根目录与发起聊天，只在首轮处理显式命令。原聊天用 `问Codex Q1 问题`。独立聊天用 `新开Codex Risk42 问题`、`追问Codex Risk42 Q2 问题`，检查第二轮用 `查询Codex Risk42 Q2`。首轮的 key 为标签的小写形式，追问为问题编号的小写形式。每次独立讨论换一个标签。
+
+| MCP 方法 | 用途 |
+| --- | --- |
+| `new_chat(chat, body, key, wait=45)` | 用未使用的标签建立独立讨论并发送第一题 |
+| `continue_chat(chat, body, key, wait=45)` | 同一标签，新 key，上一题确认后追问 |
+| `chat_status(chat, key, wait=0)` | 只查这个请求。wait 支持 0 到 60 秒 |
+| `list_chats()` | 查该发起方到指定目标最近 50 个讨论标签及最新请求状态 |
+
+### 命令行与手动接手
+
+在配对目录中运行。使用自定义路径时，紧跟 `agentroom` 加上 `-w "PROJECT" --home "STATE"`。发起方和目标可对调，两个代次要跟着调整。
+
+```sh
+agentroom new-chat codex antigravity Risk42 q1 "空输入怎么处理？" --generation 1 --target-generation 1
+agentroom chat-status codex antigravity Risk42 q1 --generation 1 --target-generation 1
+agentroom continue-chat codex antigravity Risk42 q2 "哪种更容易测试？" --generation 1 --target-generation 1
+agentroom list-chats codex antigravity --generation 1 --target-generation 1 --show-session
+```
+
+最后一行只供本机操作者使用。需要在终端手动接手时，等当前回合结束，在项目目录中用 `agy --conversation SESSION_ID` 或 `codex resume SESSION_ID`，替换为对应端的 session。MCP 和便携脚本不返回原生 ID。不要公开这些 ID。避免同时人工输入和自动追问。
+
+只有 `state=replied` 且 `confirmed=true` 才有已确认的回答。新会话直接读取 answer，无需另行领取或确认。若返回 `queued` 或 `running`，等候后用同一标签和 key 查结果。重复提交原请求只读取原记录。若返回 `failed` 或 `unconfirmed`，根据 detail 检查本机 CLI、登录与项目，先核对原生历史，禁止自动换标签补发。绑定改变后须重新生成配置并选新标签。
+
+讨论内容及答复保存在本机 AgentRoom 状态目录和客户端历史中。agy 的非交互提示词会作为进程参数传递。不要发送密钥、凭据或敏感数据。新会话路径不注册 Sidecar、不启动远程项目、不操作桌面。
+
 ## 1. 选择项目与主线程
 
 在可信项目根目录操作。以下示例假定已安装 wheel，三个程序在同一台电脑上以同一用户运行。先在没有敏感内容的独立目录、三条专用聊天中验证。不要把机器路径、原生会话 UUID 或生成的配置写入公开仓库。

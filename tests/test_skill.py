@@ -125,6 +125,37 @@ class SkillTests(unittest.TestCase):
         standby.start(cu, "review", "lead", ttl=60, rounds=2, window=15)
         return s.agent("lead"), cu
 
+    def test_standalone_chat_tools_read_pinned_results_without_relaunching(self):
+        from unittest.mock import patch
+
+        from agentroom import chats
+
+        skill.package(self.parent)
+        s = Store(self.root, self.home)
+        s.bind("ag", "antigravity", str(uuid.uuid4()), str(uuid.uuid4()))
+        s.bind("cd", "codex", str(uuid.uuid4()))
+        who = ("--as", "ag", "--generation", "1")
+        dest = ("--target-generation", "1")
+        self.assertFalse(self.cli(*who, "list-chats", "cd", *dest)["chats"])
+        self.cli(*who, "continue-chat", "cd", "demo", "q2", "hello", *dest, error="Unknown chat")
+        self.cli(
+            *who,
+            "new-chat",
+            "cd",
+            "demo",
+            "q1",
+            "review",
+            "--target-generation",
+            "2",
+            error="Expired binding",
+        )
+        with patch.object(chats, "_launch"):
+            sent = chats.ask(s.agent("ag"), s.agent("cd"), "demo", "review", "q1", 0, create=True)
+        check = self.cli(*who, "new-chat", "cd", "demo", "q1", "review", *dest, "--wait", "0")
+        self.assertEqual(check["id"], sent["id"])
+        self.assertEqual(self.cli(*who, "chat-status", "cd", "demo", "q1", *dest), check)
+        self.assertNotIn("session", self.cli(*who, "list-chats", "cd", *dest)["chats"][0])
+
     def test_expiry_never_enqueues_or_reveals_session(self):
         lead, cu = self.paired()
         with cu.tx() as db:

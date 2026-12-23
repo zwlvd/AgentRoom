@@ -4,6 +4,18 @@
 
 [上手与配对](docs/setup.md) · [架构与选型](docs/architecture.md) · [实测记录](docs/verification.md) · [协作 Skill](agentroom/agentroom-collab/SKILL.md)
 
+## 在同一项目新开会话
+
+v0.5 支持 Codex 和反重力双向发起独立讨论。两端沿用同一工作目录，每个新标签对应一个独立的原生会话。原聊天保留原有配对。安装新版 Skill，核对项目配对后，可以直接说下面两句。
+
+> 在这个项目给反重力新开一个会话，标签用 Risk42，请它讨论空输入的处理方式。
+>
+> 继续追问 Risk42，哪一种方案更容易测试？
+
+在启用了[新会话钩子](docs/setup.md#同项目新会话)的 Antigravity 测试聊天里，也可以输入 `新开Codex Risk42 空输入如何处理？`，随后输入 `追问Codex Risk42 Q2 怎么验证？`。
+
+Codex 新线程可用桌面 App 读取。反重力新聊天由本机 `agy` 在指定项目创建，本次实测桌面 App 的接口无法读取这份 CLI 历史。可经 AgentRoom 按标签继续，或通过 `agy --conversation` 手动接手。两端都无需鼠标键盘自动化。见[实测记录](docs/verification.md)。
+
 ## 从 Antigravity 主动问 Codex
 
 v0.4 支持双向发起讨论。已配对的两边可在同一议题同时发问，各自收到自己那道题的回复。确认、重试和投递次数按问题分别记录。
@@ -53,6 +65,7 @@ python -m agentroom demo --model qwen3.5:9b --timeout 180
 | Antigravity App 的 Sidecar | 否 | 通过 agentapi 校验目标并向原会话发送带来源的讨论。Stop 钩子和本地记录负责回收 |
 | Codex 的队列回调 | 否 | 将新结果的通知或经授权的短摘要排入绑定的原线程 |
 | Antigravity → Codex | 否 | 在原线程排入讨论，必要时恢复原线程，核对对应回合的最终回答 |
+| Codex ↔ Antigravity 新会话 | 否 | 按项目新建独立线程，按标签追问、查结果，保留原绑定 |
 | `agentroom-collab` 技能 | 否 | 查状态并通过 MCP 或便携脚本协作 |
 | [独立的桌面辅助流程](docs/desktop.md) | 是 | 仅在用户明确要求时使用，由宿主核对窗口、项目、会话和草稿 |
 

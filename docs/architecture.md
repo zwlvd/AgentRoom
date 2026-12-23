@@ -12,6 +12,9 @@ flowchart LR
     R <--> DB[(按工作区隔离的 SQLite)]
     X[Cursor Agents Window] <-->|MCP 或项目钩子| R
     R -->|CLI 或获授权的 MCP 工具| S[一次性 Sidecar]
+    R -->|新建与追问| D[单轮后台进程]
+    D -->|thread/start 或 thread/resume| T[Codex 新线程]
+    D -->|指定项目或会话 ID| G[Antigravity 本机 CLI]
     S -->|agentapi| A[Antigravity App]
     A -->|项目钩子与原聊天回执| R
     W[本地 worker] <--> R
@@ -35,16 +38,25 @@ flowchart LR
 | `standby.py` | 绑定原聊天的多轮监听、时限、轮数、心跳与单次通知 |
 | `antigravity.py`、`sidecar.py` | App 项目与会话核对、官方 agentapi、临时注册及清理 |
 | `codex.py`、`codex_observer.py` | Codex App Server、按投递号限时回收原生回答、Antigravity 明确提问入口 |
+| `chats.py`、`chat_worker.py`、`chat_hosts.py` | 新会话标签与请求记录、单次工作进程、两个客户端的创建与恢复 |
 | `workers.py` | 有期限的本地模型参与者和隔离演示 |
 | `skill.py`、`agentroom-collab/` | 共用协作技能和打包入口。脚本从已配对项目读取状态，复用 MCP 核心方法 |
 | `desktop/guard.js` | 单独的桌面窗口校验函数，独立于协作技能 |
 | `cli.py` | 本机操作者命令、配置生成和等待策略 |
 
-### 双向讨论
+### 独立新会话
+
+`--allow-chat` 单独指定 MCP 目标。新建只接收标签、请求 key、正文和等待时间。工作目录来自配对项目，接收方不接受外部指定的原生会话 ID。两端的配置各自生效。
+
+首次使用时在工作区数据库内建立 `native_chats` 与 `chat_turns`，便携 Skill 也能直接使用旧房间。前者在发起者与标签下固定双方绑定代次、目标和原生 ID。后者用唯一 key 和轮次避免并发重复提交。两张表和原聊天的消息队列分开。重新配对后旧标签失效。项目路径相同并不意味着新会话能读取原聊天内容。
+
+短事务登记请求，独立进程取得一次执行权后退出事务，再启动客户端。等待上限只限制调用者，后台仍可写回最终结果。Codex 校验线程、目录、回合、完整问题和最终回复。反重力先核对本地项目清单，使用 `agy --project`，后续附带 `--conversation`。检查输出的工作目录、会话 ID、成功状态和回复编号。只有确认上一轮后才能追问。无法确定是否投递时，原 key 只返回状态。
+
+### 原聊天双向讨论
 
 两端分别持有自己的 MCP 身份。配置显式开放目标后，`ask_codex` 和 `ask_antigravity` 先核对同一工作区内的两端绑定版本。请求通过发件人、绑定代次和 key 去重。一次只领取目标回答对应的 delivery，通过原请求序号关联回复，保留相反方向的问题。不同收件人可同时工作，同一原生聊天仍受宿主回合和已有投递的限制。
 
-对于 Codex，`codex queue --thread ... --resume` 是唯一写入原生问题的步骤。官方 CLI 在恢复失败时也可能成功退出。观察程序使用独立的有限期进程，通过 App Server 的 `thread/read` 核对线程，用 `thread/turns/list` 检查最近六个回合。队列出现警告、没有匹配回合且没有在途回合时才调用 `thread/resume`。恢复操作不提交第二个问题。只采纳包含完整原始请求、投递编号匹配并已完成的最终回答。中间输出、未匹配的文本和其他线程的回答不入库。进程不代批工具调用。
+对于 Codex 原聊天，`codex queue --thread ... --resume` 是唯一写入问题的步骤。官方 CLI 在恢复失败时也可能成功退出。观察程序使用独立的有限期进程，通过 App Server 的 `thread/read` 核对线程，用 `thread/turns/list` 检查最近六个回合。队列出现警告、没有匹配回合且没有在途回合时才调用 `thread/resume`。恢复操作不提交第二个问题。只采纳包含完整原始请求、投递编号匹配并已完成的最终回答。中间输出、未匹配的文本和其他线程的回答不入库。进程不代批工具调用。
 
 每份投递的回执进程有独立租期。观察窗口结束或宿主退出后可通过同一 key 再检查。原生聊天插入其他回合过多、宿主无法恢复、模型未按编号回复或模型权限受限时，可能需要人工核对。参见 [Codex CLI](https://learn.chatgpt.com/docs/developer-commands?surface=cli#cli-codex-queue) 和 [App Server](https://developers.openai.com/codex/app-server/)。
 

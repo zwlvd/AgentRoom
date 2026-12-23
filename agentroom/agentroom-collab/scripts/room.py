@@ -20,7 +20,7 @@ def runtime():
 
 def run():
     runtime()
-    from agentroom import mcp
+    from agentroom import chats, mcp
     from agentroom.room import peers
     from agentroom.store import Store, require
 
@@ -30,6 +30,7 @@ def run():
     cli.add_argument("--as", dest="sender", help="Your own paired name")
     cli.add_argument("--generation", type=int, help="Pin your binding to the generation returned by status")
     cmds = cli.add_subparsers(dest="cmd", required=True)
+    chats.commands(cmds, skill=True)
     cmds.add_parser("status", help="Read project participants and listener metadata only")
     ask = cmds.add_parser("ask", help="Ask the Cursor bound to one standby topic")
     ask.add_argument("topic")
@@ -47,7 +48,7 @@ def run():
     call.add_argument("method", choices=mcp.TOOLS)
     call.add_argument("arguments", nargs="?", default="{}", help="JSON object or - for UTF-8 stdin")
     a = cli.parse_args()
-    read_only = a.cmd == "status" or (
+    read_only = a.cmd in ("status", "chat-status", "list-chats") or (
         a.cmd == "call" and a.method in ("list_agents", "standby_status", "get_history")
     )
     store = Store(a.workspace, a.home, access="ro" if read_only else "rw")
@@ -66,6 +67,8 @@ def run():
     require(a.sender, "Specify your own paired name with --as before the command")
     require(store.path.is_file(), "Project not configured. Check -w and --home with status")
     agent = store.agent(a.sender, a.generation)
+    if a.cmd in chats.COMMANDS:
+        return chats.command(agent, a)
     if a.cmd == "ask":
         return agent.ask_cursor(a.topic, a.body, a.key, a.wait)
     if a.cmd == "ask-codex":
